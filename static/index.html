@@ -611,6 +611,22 @@ function exportCustomReport() {
   downloadExcel(`/api/reports/custom/export?${customQueryStr()}`, "Custom_Report.xlsx");
 }
 
+async function downloadExcel(url, filename) {
+  try {
+    const res = await api(url);
+    const blob = await res.blob();
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(a.href);
+  } catch (err) {
+    alert("Excel export failed: " + err.message);
+  }
+}
+  
 async function loadAudit() {
   const rows = await (await api("/api/audit-logs")).json();
   document.getElementById("auditTable").innerHTML = rows.map(r => `
