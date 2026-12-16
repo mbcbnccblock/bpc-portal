@@ -4,6 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>BPC Billing, BNPL Dues & Report Portal</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23b91c1c'/%3E%3Crect x='10' y='13' width='44' height='5' rx='2.5' fill='%23facc15'/%3E%3Crect x='10' y='22' width='44' height='29' rx='4' fill='%23ffffff'/%3E%3Cpath d='M12 24 L32 39 L52 24' fill='none' stroke='%23b91c1c' stroke-width='3.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E" />
   <script src="https://cdn.tailwindcss.com"></script>
 </head>
 <body class="bg-slate-100 text-slate-800 min-h-screen">
@@ -11,8 +12,19 @@
 <!-- LOGIN MODAL -->
 <div id="loginView" class="min-h-screen flex items-center justify-center p-4">
   <div class="bg-white rounded-xl shadow-lg p-8 w-full max-w-md">
-    <h1 class="text-2xl font-bold text-red-700 mb-1">BPC Billing & BNPL Portal</h1>
-    <p class="text-sm text-slate-500 mb-6">Monthly Excel Ingestion, BNPL Payments & FY Reports</p>
+    <div class="flex items-center gap-3 mb-6">
+      <div class="bg-red-700 p-2 rounded-xl shadow-sm shrink-0">
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 36 36" class="w-8 h-8">
+          <rect x="3" y="5" width="30" height="4" rx="2" fill="#facc15"/>
+          <rect x="3" y="12" width="30" height="19" rx="3" fill="#ffffff"/>
+          <path d="M5 14 L18 23.5 L31 14" fill="none" stroke="#b91c1c" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>
+      </div>
+      <div>
+        <h1 class="text-xl font-bold text-red-700 leading-tight">BPC Billing & BNPL Portal</h1>
+        <p class="text-xs text-slate-500">Monthly Excel Ingestion, BNPL Payments & FY Reports</p>
+      </div>
+    </div>
     <form id="loginForm" class="space-y-4">
       <div>
         <label class="block text-sm font-medium mb-1">Username</label>
@@ -37,9 +49,18 @@
 <div id="appView" class="hidden">
   <header class="bg-red-700 text-white shadow">
     <div class="max-w-7xl mx-auto px-4 py-3 flex flex-wrap items-center justify-between gap-3">
-      <div>
-        <span class="font-bold text-lg">BPC Revenue & BNPL Management</span>
-        <span id="userBadge" class="ml-3 text-xs bg-red-900 px-2.5 py-1 rounded-full"></span>
+      <div class="flex items-center gap-3">
+        <div class="bg-white/15 border border-yellow-400/60 p-1.5 rounded-lg shrink-0">
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 36 36" class="w-7 h-7">
+            <rect x="3" y="5" width="30" height="4" rx="2" fill="#facc15"/>
+            <rect x="3" y="12" width="30" height="19" rx="3" fill="#ffffff"/>
+            <path d="M5 14 L18 23.5 L31 14" fill="none" stroke="#b91c1c" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+        </div>
+        <div class="flex flex-wrap items-center gap-2">
+          <span class="font-bold text-lg">BPC Revenue & BNPL Management</span>
+          <span id="userBadge" class="text-xs bg-red-900 px-2.5 py-1 rounded-full"></span>
+        </div>
       </div>
       <div class="flex items-center gap-2 sm:gap-3">
         <select id="globalFY" class="text-slate-900 rounded px-2.5 py-1 text-sm font-semibold">
