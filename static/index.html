@@ -78,6 +78,7 @@
     <div class="max-w-7xl mx-auto px-4 flex flex-wrap gap-2 py-2 text-sm font-medium">
       <button onclick="showTab('dashboard')" class="tab-btn px-3 py-1.5 rounded bg-red-100 text-red-800" data-tab="dashboard">Dashboard</button>
       <button onclick="showTab('upload')" class="tab-btn px-3 py-1.5 rounded hover:bg-slate-100" data-tab="upload">Monthly Excel Upload</button>
+      <button onclick="showTab('entries')" class="tab-btn px-3 py-1.5 rounded hover:bg-slate-100" data-tab="entries">Billing Entries / Invoices</button>
       <button onclick="showTab('payments')" class="tab-btn px-3 py-1.5 rounded hover:bg-slate-100" data-tab="payments">BNPL Payments</button>
       <button onclick="showTab('dues')" class="tab-btn px-3 py-1.5 rounded hover:bg-slate-100" data-tab="dues">FY Dues Report</button>
       <button onclick="showTab('custom')" class="tab-btn px-3 py-1.5 rounded hover:bg-slate-100" data-tab="custom">Custom Report Builder</button>
@@ -152,10 +153,58 @@
       </div>
     </section>
 
+    <!-- BILLING ENTRIES / INVOICES -->
+    <section id="tab-entries" class="tab-panel hidden space-y-4">
+      <div class="bg-white rounded-xl shadow p-5">
+        <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+          <h2 class="font-semibold text-lg">Individual Billing Entries / Invoices</h2>
+          <span class="text-xs text-slate-500">Strict Supervisor Control required to delete an entry</span>
+        </div>
+        <form onsubmit="event.preventDefault(); loadEntries();" class="grid grid-cols-1 md:grid-cols-4 gap-3 items-end">
+          <div>
+            <label class="block text-xs font-medium mb-1">Month</label>
+            <select id="entMonth" class="w-full border rounded px-2.5 py-2 text-sm">
+              <option value="ALL">All Months</option>
+              <option>April</option><option>May</option><option>June</option>
+              <option>July</option><option>August</option><option>September</option>
+              <option>October</option><option>November</option><option>December</option>
+              <option>January</option><option>February</option><option>March</option>
+            </select>
+          </div>
+          <div>
+            <label class="block text-xs font-medium mb-1">Search (Customer / Contract / Invoice)</label>
+            <input id="entSearch" type="text" placeholder="Type name, ID or invoice no..." class="w-full border rounded px-2.5 py-2 text-sm" />
+          </div>
+          <div id="entDeletedWrap" class="hidden pb-2">
+            <label class="flex items-center gap-2 text-sm">
+              <input id="entIncludeDeleted" type="checkbox" onchange="loadEntries()" /> Show Deleted Entries
+            </label>
+          </div>
+          <div>
+            <button type="submit" class="bg-red-700 hover:bg-red-800 text-white px-4 py-2 rounded text-sm font-medium">Search Entries</button>
+          </div>
+        </form>
+      </div>
+
+      <div class="bg-white rounded-xl shadow p-4 overflow-x-auto">
+        <table class="w-full text-xs sm:text-sm text-left">
+          <thead class="bg-slate-50 border-b">
+            <tr>
+              <th class="p-2">ID</th><th class="p-2">Month</th><th class="p-2">Customer</th>
+              <th class="p-2">Contract ID</th><th class="p-2">Type</th><th class="p-2">Invoice No.</th>
+              <th class="p-2 text-right">Articles</th><th class="p-2 text-right">Amount (Rs.)</th>
+              <th class="p-2">Status</th><th class="p-2">Action</th>
+            </tr>
+          </thead>
+          <tbody id="entriesTable"></tbody>
+        </table>
+      </div>
+    </section>
+
     <!-- BNPL PAYMENTS -->
     <section id="tab-payments" class="tab-panel hidden space-y-6">
       <div class="bg-white rounded-xl shadow p-5">
-        <h2 class="font-semibold text-lg mb-3">Enter BNPL Customer Payment</h2>
+        <h2 class="font-semibold text-lg mb-3">Enter BNPL Customer Payment (Single Entry)</h2>
         <form id="payForm" class="grid grid-cols-1 md:grid-cols-3 gap-4">
           <div>
             <label class="block text-xs font-medium mb-1">BNPL Customer / Contract</label>
@@ -196,15 +245,41 @@
         <p id="payMsg" class="mt-2 text-sm"></p>
       </div>
 
+      <!-- BULK EXCEL UPLOAD FOR BNPL PAYMENTS -->
       <div class="bg-white rounded-xl shadow p-5">
-        <h2 class="font-semibold text-lg mb-3">Recorded BNPL Payments</h2>
+        <div class="flex flex-wrap items-center justify-between gap-3 mb-3">
+          <div>
+            <h2 class="font-semibold text-lg">Bulk Upload BNPL Payments via Excel (.xlsx)</h2>
+            <p class="text-xs text-slate-500">Download the template first (includes active BNPL Contract IDs & format instructions).</p>
+          </div>
+          <button type="button" onclick="downloadPaymentTemplate()" class="bg-slate-800 hover:bg-slate-900 text-white text-xs font-semibold px-3.5 py-2 rounded">
+            Download Excel Template
+          </button>
+        </div>
+        <form id="payUploadForm" class="grid grid-cols-1 md:grid-cols-3 gap-4 items-end">
+          <div class="md:col-span-2">
+            <label class="block text-xs font-medium mb-1">Filled BNPL Payments Excel File (.xlsx)</label>
+            <input id="payExcelFile" type="file" accept=".xlsx,.xlsm" required class="w-full border rounded px-2 py-1.5 text-sm" />
+          </div>
+          <button class="bg-blue-700 hover:bg-blue-800 text-white font-semibold py-2 px-4 rounded text-sm">Upload Payments Excel</button>
+        </form>
+        <p id="payUploadMsg" class="mt-3 text-sm whitespace-pre-line"></p>
+      </div>
+
+      <div class="bg-white rounded-xl shadow p-5">
+        <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+          <h2 class="font-semibold text-lg">Recorded BNPL Payments</h2>
+          <label id="payDeletedWrap" class="hidden flex items-center gap-2 text-xs">
+            <input id="payIncludeDeleted" type="checkbox" onchange="loadPaymentsView()" /> Show Deleted Payments
+          </label>
+        </div>
         <div class="overflow-x-auto">
           <table class="w-full text-xs sm:text-sm text-left">
             <thead class="bg-slate-50 border-b">
               <tr>
                 <th class="p-2">Date</th><th class="p-2">Customer</th><th class="p-2">Contract</th>
-                <th class="p-2">Mode</th><th class="p-2">Ref No.</th><th class="p-2 text-right">Amount</th>
-                <th class="p-2">Entered By</th><th class="p-2">Action</th>
+                <th class="p-2">Invoice No.</th><th class="p-2">Mode</th><th class="p-2">Ref No.</th>
+                <th class="p-2 text-right">Amount</th><th class="p-2">Entered By</th><th class="p-2">Action</th>
               </tr>
             </thead>
             <tbody id="payTable"></tbody>
@@ -383,6 +458,33 @@
   </div>
 </div>
 
+<!-- STRICT SUPERVISOR DELETE MODAL -->
+<div id="supDeleteModal" class="hidden fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-50">
+  <div class="bg-white rounded-xl shadow-xl p-6 w-full max-w-md border-t-4 border-red-700">
+    <div class="flex items-center justify-between mb-3">
+      <span class="text-xs font-bold uppercase tracking-wide bg-red-100 text-red-800 px-2.5 py-1 rounded">Strict Supervisor Control</span>
+      <button type="button" onclick="closeSupDeleteModal()" class="text-slate-400 hover:text-slate-700 text-xl leading-none">&times;</button>
+    </div>
+    <h3 class="text-lg font-bold text-slate-800 mb-1">Confirm Deletion</h3>
+    <p id="sdSummary" class="text-xs text-slate-600 bg-slate-50 border rounded p-2.5 mb-4"></p>
+    <form id="supDeleteForm" class="space-y-3">
+      <div>
+        <label class="block text-xs font-medium mb-1">Deletion Reason (Required for Audit Log)</label>
+        <input id="sdReason" type="text" required minlength="3" placeholder="e.g. Wrong invoice / duplicate entry" class="w-full border rounded-lg px-3 py-2 text-sm" />
+      </div>
+      <div>
+        <label class="block text-xs font-medium mb-1">Re-enter Supervisor Password</label>
+        <input id="sdPassword" type="password" required placeholder="Enter supervisor password" class="w-full border rounded-lg px-3 py-2 text-sm" />
+      </div>
+      <p id="sdErr" class="text-xs text-red-600 font-medium hidden"></p>
+      <div class="flex justify-end gap-2 pt-2">
+        <button type="button" onclick="closeSupDeleteModal()" class="px-3 py-2 text-xs rounded border hover:bg-slate-100">Cancel</button>
+        <button type="submit" class="bg-red-700 hover:bg-red-800 text-white px-4 py-2 rounded text-xs font-semibold">Authorize & Delete</button>
+      </div>
+    </form>
+  </div>
+</div>
+
 <script>
 let token = localStorage.getItem("bpc_token");
 let currentUser = JSON.parse(localStorage.getItem("bpc_user") || "null");
@@ -473,12 +575,67 @@ document.getElementById("changePwdForm").onsubmit = async (e) => {
   }
 };
 
+// STRICT SUPERVISOR DELETE MODAL LOGIC
+const deleteSummaryCache = {};
+let pendingDeleteAction = null;
+
+function openDeleteByKey(type, id) {
+  openSupDeleteModal(type, id, deleteSummaryCache[`${type}_${id}`] || `${type} #${id}`);
+}
+
+function openSupDeleteModal(type, id, summaryText) {
+  pendingDeleteAction = { type, id };
+  document.getElementById("sdSummary").textContent = summaryText;
+  document.getElementById("supDeleteForm").reset();
+  const errEl = document.getElementById("sdErr");
+  errEl.classList.add("hidden");
+  errEl.textContent = "";
+  document.getElementById("supDeleteModal").classList.remove("hidden");
+}
+
+function closeSupDeleteModal() {
+  pendingDeleteAction = null;
+  document.getElementById("supDeleteModal").classList.add("hidden");
+}
+
+document.getElementById("supDeleteForm").onsubmit = async (e) => {
+  e.preventDefault();
+  if (!pendingDeleteAction) return;
+  const { type, id } = pendingDeleteAction;
+  const errEl = document.getElementById("sdErr");
+  errEl.classList.add("hidden");
+
+  const fd = new FormData();
+  fd.append("reason", document.getElementById("sdReason").value);
+  fd.append("supervisor_password", document.getElementById("sdPassword").value);
+
+  const urlMap = {
+    batch: `/api/batches/${id}/delete`,
+    record: `/api/records/${id}/delete`,
+    payment: `/api/payments/${id}/delete`,
+  };
+
+  try {
+    const res = await (await api(urlMap[type], { method: "POST", body: fd })).json();
+    closeSupDeleteModal();
+    alert(res.message);
+    if (type === "batch") loadBatches();
+    if (type === "record") loadEntries();
+    if (type === "payment") loadPaymentsView();
+  } catch (err) {
+    errEl.textContent = err.message;
+    errEl.classList.remove("hidden");
+  }
+};
+
 function initApp() {
   document.getElementById("loginView").classList.add("hidden");
   document.getElementById("appView").classList.remove("hidden");
   document.getElementById("userBadge").textContent = `${currentUser.full_name} (${currentUser.role.toUpperCase()})`;
   if (currentUser.role === "supervisor") {
     document.getElementById("auditTabBtn").classList.remove("hidden");
+    document.getElementById("entDeletedWrap").classList.remove("hidden");
+    document.getElementById("payDeletedWrap").classList.remove("hidden");
   }
   document.getElementById("payDate").valueAsDate = new Date();
   document.getElementById("globalFY").onchange = () => showTab(activeTab);
@@ -497,6 +654,7 @@ function showTab(name) {
   });
   if (name === "dashboard") loadDashboard();
   if (name === "upload") loadBatches();
+  if (name === "entries") loadEntries();
   if (name === "payments") loadPaymentsView();
   if (name === "dues") loadDues();
   if (name === "custom") loadCustomReport();
@@ -540,36 +698,53 @@ document.getElementById("uploadForm").onsubmit = async (e) => {
 async function loadBatches() {
   const rows = await (await api("/api/batches")).json();
   const isSup = currentUser.role === "supervisor";
-  document.getElementById("batchTable").innerHTML = rows.map(b => `
+  document.getElementById("batchTable").innerHTML = rows.map(b => {
+    deleteSummaryCache[`batch_${b.id}`] = `Batch #${b.id} — ${b.month_name} ${b.financial_year} (${b.filename}, ₹ ${fmt(b.total_amount)})`;
+    return `
     <tr class="border-b ${b.status === 'DELETED' ? 'bg-red-50 text-slate-400' : ''}">
       <td class="p-2">#${b.id}</td><td class="p-2">${b.financial_year}</td><td class="p-2 font-medium">${b.month_name}</td>
       <td class="p-2">${b.filename}</td><td class="p-2 text-right">${b.row_count}</td>
       <td class="p-2 text-right">${fmtInt(b.total_articles)}</td><td class="p-2 text-right">₹ ${fmt(b.total_amount)}</td>
       <td class="p-2"><span class="px-2 py-0.5 rounded text-xs ${b.status === 'ACTIVE' ? 'bg-green-100 text-green-800' : 'bg-red-200 text-red-900'}">${b.status}</span></td>
       <td class="p-2">${b.uploaded_by}</td>
-      <td class="p-2">${b.status === 'ACTIVE' && isSup ? `<button onclick="deleteBatch(${b.id})" class="text-red-700 underline text-xs">Delete</button>` : (b.delete_reason || '-')}</td>
-    </tr>
-  `).join("");
+      <td class="p-2">${b.status === 'ACTIVE' && isSup ? `<button onclick="openDeleteByKey('batch', ${b.id})" class="text-red-700 underline text-xs">Delete</button>` : (b.delete_reason || '-')}</td>
+    </tr>`;
+  }).join("");
 }
 
-async function deleteBatch(id) {
-  const reason = prompt("Supervisor Control: Enter reason for deleting Batch #" + id + " (required for Audit Log):");
-  if (!reason) return;
-  const fd = new FormData();
-  fd.append("reason", reason);
-  try {
-    const res = await (await api(`/api/batches/${id}/delete`, { method: "POST", body: fd })).json();
-    alert(res.message);
-    loadBatches();
-  } catch (err) { alert(err.message); }
+async function loadEntries() {
+  const fy = document.getElementById("globalFY").value;
+  const m = document.getElementById("entMonth").value;
+  const q = encodeURIComponent(document.getElementById("entSearch").value);
+  const incDel = document.getElementById("entIncludeDeleted").checked;
+  const rows = await (await api(`/api/records?financial_year=${fy}&month_name=${m}&search=${q}&include_deleted=${incDel}`)).json();
+  const isSup = currentUser.role === "supervisor";
+
+  document.getElementById("entriesTable").innerHTML = rows.map(r => {
+    deleteSummaryCache[`record_${r.id}`] = `Entry #${r.id} — ${r.customer_name} (${r.contract_id}) | ${r.month_name} ${r.financial_year} | Inv: ${r.invoice_number || 'N/A'} | ₹ ${fmt(r.amount)}`;
+    return `
+    <tr class="border-b ${r.is_deleted ? 'bg-red-50 text-slate-400' : ''}">
+      <td class="p-2">#${r.id}</td>
+      <td class="p-2">${r.month_name}</td>
+      <td class="p-2 font-medium">${r.customer_name}</td>
+      <td class="p-2">${r.contract_id}</td>
+      <td class="p-2">${r.account_type || '-'}</td>
+      <td class="p-2">${r.invoice_number || '-'}</td>
+      <td class="p-2 text-right">${fmtInt(r.articles)}</td>
+      <td class="p-2 text-right font-semibold">₹ ${fmt(r.amount)}</td>
+      <td class="p-2"><span class="px-2 py-0.5 rounded text-xs ${r.is_deleted ? 'bg-red-200 text-red-900' : 'bg-green-100 text-green-800'}">${r.is_deleted ? 'DELETED' : 'ACTIVE'}</span></td>
+      <td class="p-2">${!r.is_deleted && isSup ? `<button onclick="openDeleteByKey('record', ${r.id})" class="text-red-700 underline text-xs">Delete</button>` : (r.delete_reason || '-')}</td>
+    </tr>`;
+  }).join("") || `<tr><td colspan="10" class="p-4 text-center text-slate-400">No entries found for FY ${fy}.</td></tr>`;
 }
 
 let duesCache = {};
 async function loadPaymentsView() {
   const fy = document.getElementById("globalFY").value;
+  const incDel = document.getElementById("payIncludeDeleted").checked;
   const [custs, pays, duesRes] = await Promise.all([
     (await api("/api/customers?account_type=BNPL")).json(),
-    (await api(`/api/payments?financial_year=${fy}`)).json(),
+    (await api(`/api/payments?financial_year=${fy}&include_deleted=${incDel}`)).json(),
     (await api(`/api/reports/dues?financial_year=${fy}&account_type=BNPL&group_by=contract`)).json()
   ]);
   duesCache = {};
@@ -580,15 +755,18 @@ async function loadPaymentsView() {
   updateCustomerBalancePreview();
 
   const isSup = currentUser.role === "supervisor";
-  document.getElementById("payTable").innerHTML = pays.map(p => `
-    <tr class="border-b">
+  document.getElementById("payTable").innerHTML = pays.map(p => {
+    deleteSummaryCache[`payment_${p.id}`] = `Payment #${p.id} — ${p.customer_name} (${p.contract_id}) | Date: ${p.payment_date} | ₹ ${fmt(p.amount)}`;
+    return `
+    <tr class="border-b ${p.is_deleted ? 'bg-red-50 text-slate-400' : ''}">
       <td class="p-2">${p.payment_date}</td><td class="p-2 font-medium">${p.customer_name}</td>
-      <td class="p-2">${p.contract_id}</td><td class="p-2">${p.payment_mode}</td>
-      <td class="p-2">${p.reference_no || '-'}</td><td class="p-2 text-right font-semibold text-green-700">₹ ${fmt(p.amount)}</td>
+      <td class="p-2">${p.contract_id}</td><td class="p-2">${p.invoice_number || '-'}</td>
+      <td class="p-2">${p.payment_mode}</td><td class="p-2">${p.reference_no || '-'}</td>
+      <td class="p-2 text-right font-semibold ${p.is_deleted ? 'line-through' : 'text-green-700'}">₹ ${fmt(p.amount)}</td>
       <td class="p-2">${p.entered_by}</td>
-      <td class="p-2">${isSup ? `<button onclick="deletePayment(${p.id})" class="text-red-700 underline text-xs">Delete</button>` : '-'}</td>
-    </tr>
-  `).join("") || `<tr><td colspan="8" class="p-4 text-center text-slate-400">No payments recorded for FY ${fy}</td></tr>`;
+      <td class="p-2">${!p.is_deleted && isSup ? `<button onclick="openDeleteByKey('payment', ${p.id})" class="text-red-700 underline text-xs">Delete</button>` : (p.delete_reason || '-')}</td>
+    </tr>`;
+  }).join("") || `<tr><td colspan="9" class="p-4 text-center text-slate-400">No payments recorded for FY ${fy}</td></tr>`;
 }
 
 function updateCustomerBalancePreview() {
@@ -623,14 +801,31 @@ document.getElementById("payForm").onsubmit = async (e) => {
   }
 };
 
-async function deletePayment(id) {
-  const reason = prompt("Supervisor Control: Reason for deleting payment #" + id + ":");
-  if (!reason) return;
-  const fd = new FormData();
-  fd.append("reason", reason);
-  await api(`/api/payments/${id}/delete`, { method: "POST", body: fd });
-  loadPaymentsView();
+function downloadPaymentTemplate() {
+  downloadExcel("/api/payments/template", "BNPL_Payments_Upload_Template.xlsx");
 }
+
+document.getElementById("payUploadForm").onsubmit = async (e) => {
+  e.preventDefault();
+  const msg = document.getElementById("payUploadMsg");
+  msg.textContent = "Validating & uploading BNPL payments Excel...";
+  msg.className = "mt-3 text-sm text-blue-700 whitespace-pre-line";
+
+  const fd = new FormData();
+  fd.append("financial_year", document.getElementById("globalFY").value);
+  fd.append("file", document.getElementById("payExcelFile").files[0]);
+
+  try {
+    const res = await (await api("/api/payments/upload", { method: "POST", body: fd })).json();
+    msg.textContent = res.message;
+    msg.className = "mt-3 text-sm text-green-700 font-medium whitespace-pre-line";
+    document.getElementById("payUploadForm").reset();
+    loadPaymentsView();
+  } catch (err) {
+    msg.textContent = err.message;
+    msg.className = "mt-3 text-sm text-red-600 font-medium whitespace-pre-line";
+  }
+};
 
 function duesQueryStr() {
   const fy = document.getElementById("globalFY").value;
