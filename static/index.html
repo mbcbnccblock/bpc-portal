@@ -22,13 +22,13 @@
       </div>
       <div>
         <h1 class="text-xl font-bold text-red-700 leading-tight">BPC Billing & BNPL Portal</h1>
-        <p class="text-xs text-slate-500">Monthly Excel Ingestion, BNPL Payments & FY Reports</p>
+        <p class="text-xs text-slate-500">Multi-Office Revenue, BNPL Payments & FY Reports</p>
       </div>
     </div>
     <form id="loginForm" class="space-y-4">
       <div>
         <label class="block text-sm font-medium mb-1">Username</label>
-        <input id="loginUser" type="text" required class="w-full border rounded-lg px-3 py-2" placeholder="supervisor or operator" />
+        <input id="loginUser" type="text" required class="w-full border rounded-lg px-3 py-2" placeholder="Enter your office username" />
       </div>
       <div>
         <label class="block text-sm font-medium mb-1">Password</label>
@@ -37,15 +37,127 @@
       <button class="w-full bg-red-700 hover:bg-red-800 text-white font-semibold py-2.5 rounded-lg">Login</button>
       <p id="loginErr" class="text-red-600 text-sm hidden"></p>
     </form>
-    <div class="mt-5 text-xs text-slate-500 bg-slate-50 p-3 rounded border">
-      Default Logins (change after login):<br/>
-      Supervisor: <b>supervisor</b> / <b>admin123</b><br/>
-      Operator: <b>operator</b> / <b>user123</b>
-    </div>
+    <p class="mt-5 text-xs text-slate-500 bg-slate-50 p-3 rounded border text-center">
+      Each office has strictly isolated data. Contact Portal Super Admin for new office access.
+    </p>
   </div>
 </div>
 
-<!-- MAIN APP -->
+<!-- SUPER ADMIN PORTAL -->
+<div id="superAdminView" class="hidden">
+  <header class="bg-slate-900 text-white shadow">
+    <div class="max-w-7xl mx-auto px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+      <div class="flex items-center gap-3">
+        <div class="bg-red-700 p-1.5 rounded-lg shrink-0">
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 36 36" class="w-7 h-7">
+            <rect x="3" y="5" width="30" height="4" rx="2" fill="#facc15"/>
+            <rect x="3" y="12" width="30" height="19" rx="3" fill="#ffffff"/>
+            <path d="M5 14 L18 23.5 L31 14" fill="none" stroke="#b91c1c" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+        </div>
+        <div>
+          <span class="font-bold text-lg">Portal Super Admin — Multi-Office Control</span>
+          <span id="saBadge" class="ml-2 text-xs bg-slate-700 px-2.5 py-0.5 rounded-full"></span>
+        </div>
+      </div>
+      <div class="flex items-center gap-2">
+        <button onclick="openChangePwdModal()" class="bg-slate-700 hover:bg-slate-600 text-xs px-3 py-1.5 rounded">Change Password</button>
+        <button onclick="logout()" class="bg-red-700 hover:bg-red-800 text-xs px-3 py-1.5 rounded">Logout</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="max-w-7xl mx-auto p-4 space-y-6">
+    <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+      <!-- Create New Office -->
+      <div class="bg-white rounded-xl shadow p-5">
+        <h2 class="font-semibold text-lg mb-3">1. Add New Office</h2>
+        <form id="saOfficeForm" class="space-y-3">
+          <div>
+            <label class="block text-xs font-medium mb-1">Office Name</label>
+            <input id="saOffName" type="text" required placeholder="e.g. Kolkata BPC" class="w-full border rounded px-3 py-2 text-sm" />
+          </div>
+          <div>
+            <label class="block text-xs font-medium mb-1">Office Code (Optional — auto-generated if blank)</label>
+            <input id="saOffCode" type="text" placeholder="e.g. KOLKATA_BPC" class="w-full border rounded px-3 py-2 text-sm uppercase" />
+          </div>
+          <button class="bg-red-700 hover:bg-red-800 text-white font-semibold py-2 px-4 rounded text-sm">Create Office</button>
+          <p id="saOffMsg" class="text-xs"></p>
+        </form>
+      </div>
+
+      <!-- Create Office User -->
+      <div class="bg-white rounded-xl shadow p-5">
+        <h2 class="font-semibold text-lg mb-3">2. Create Office User (Supervisor / Operator)</h2>
+        <form id="saUserForm" class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div class="sm:col-span-2">
+            <label class="block text-xs font-medium mb-1">Select Office</label>
+            <select id="saUserOffice" required class="w-full border rounded px-3 py-2 text-sm"></select>
+          </div>
+          <div>
+            <label class="block text-xs font-medium mb-1">Username (Unique)</label>
+            <input id="saUsername" type="text" required placeholder="e.g. kol_supervisor" class="w-full border rounded px-3 py-2 text-sm" />
+          </div>
+          <div>
+            <label class="block text-xs font-medium mb-1">Role</label>
+            <select id="saUserRole" class="w-full border rounded px-3 py-2 text-sm">
+              <option value="supervisor">Supervisor</option>
+              <option value="operator">Operator</option>
+            </select>
+          </div>
+          <div>
+            <label class="block text-xs font-medium mb-1">Full Name / Designation</label>
+            <input id="saUserFull" type="text" required placeholder="e.g. Supervisor Kolkata BPC" class="w-full border rounded px-3 py-2 text-sm" />
+          </div>
+          <div>
+            <label class="block text-xs font-medium mb-1">Password (min 6 chars)</label>
+            <input id="saUserPass" type="password" minlength="6" required class="w-full border rounded px-3 py-2 text-sm" />
+          </div>
+          <div class="sm:col-span-2">
+            <button class="bg-slate-900 hover:bg-slate-800 text-white font-semibold py-2 px-4 rounded text-sm">Create User</button>
+            <p id="saUserMsg" class="text-xs mt-2"></p>
+          </div>
+        </form>
+      </div>
+    </div>
+
+    <!-- Offices Table -->
+    <div class="bg-white rounded-xl shadow p-5">
+      <h2 class="font-semibold text-lg mb-3">Registered Offices</h2>
+      <div class="overflow-x-auto">
+        <table class="w-full text-xs sm:text-sm text-left">
+          <thead class="bg-slate-50 border-b">
+            <tr>
+              <th class="p-2">Office Code</th><th class="p-2">Office Name</th>
+              <th class="p-2 text-right">Users</th><th class="p-2 text-right">Customers</th>
+              <th class="p-2 text-right">Active Batches</th><th class="p-2">Status</th>
+              <th class="p-2">Created</th><th class="p-2">Action</th>
+            </tr>
+          </thead>
+          <tbody id="saOfficeTable"></tbody>
+        </table>
+      </div>
+    </div>
+
+    <!-- Users Table -->
+    <div class="bg-white rounded-xl shadow p-5">
+      <h2 class="font-semibold text-lg mb-3">Office Users</h2>
+      <div class="overflow-x-auto">
+        <table class="w-full text-xs sm:text-sm text-left">
+          <thead class="bg-slate-50 border-b">
+            <tr>
+              <th class="p-2">Office</th><th class="p-2">Username</th><th class="p-2">Full Name</th>
+              <th class="p-2">Role</th><th class="p-2">Status</th><th class="p-2">Actions</th>
+            </tr>
+          </thead>
+          <tbody id="saUserTable"></tbody>
+        </table>
+      </div>
+    </div>
+  </main>
+</div>
+
+<!-- MAIN OFFICE APP -->
 <div id="appView" class="hidden">
   <header class="bg-red-700 text-white shadow">
     <div class="max-w-7xl mx-auto px-4 py-3 flex flex-wrap items-center justify-between gap-3">
@@ -58,7 +170,7 @@
           </svg>
         </div>
         <div class="flex flex-wrap items-center gap-2">
-          <span class="font-bold text-lg">BPC Revenue & BNPL Management</span>
+          <span id="officeHeaderTitle" class="font-bold text-lg">BPC Revenue & BNPL Management</span>
           <span id="userBadge" class="text-xs bg-red-900 px-2.5 py-1 rounded-full"></span>
         </div>
       </div>
@@ -250,7 +362,7 @@
         <div class="flex flex-wrap items-center justify-between gap-3 mb-3">
           <div>
             <h2 class="font-semibold text-lg">Bulk Upload BNPL Payments via Excel (.xlsx)</h2>
-            <p class="text-xs text-slate-500">Download the template first (includes active BNPL Contract IDs & format instructions).</p>
+            <p class="text-xs text-slate-500">Download the template first (includes your office's active BNPL Contract IDs).</p>
           </div>
           <button type="button" onclick="downloadPaymentTemplate()" class="bg-slate-800 hover:bg-slate-900 text-white text-xs font-semibold px-3.5 py-2 rounded">
             Download Excel Template
@@ -575,7 +687,109 @@ document.getElementById("changePwdForm").onsubmit = async (e) => {
   }
 };
 
-// STRICT SUPERVISOR DELETE MODAL LOGIC
+// ---------------- SUPER ADMIN LOGIC ----------------
+async function loadSuperAdmin() {
+  const [offices, users] = await Promise.all([
+    (await api("/api/admin/offices")).json(),
+    (await api("/api/admin/users")).json(),
+  ]);
+
+  document.getElementById("saUserOffice").innerHTML = offices
+    .filter(o => o.is_active === 1)
+    .map(o => `<option value="${o.office_id}">${o.office_name} (${o.office_id})</option>`)
+    .join("");
+
+  document.getElementById("saOfficeTable").innerHTML = offices.map(o => `
+    <tr class="border-b ${o.is_active ? '' : 'bg-red-50 text-slate-400'}">
+      <td class="p-2 font-mono font-semibold">${o.office_id}</td>
+      <td class="p-2 font-medium">${o.office_name}</td>
+      <td class="p-2 text-right">${o.user_count}</td>
+      <td class="p-2 text-right">${o.customer_count}</td>
+      <td class="p-2 text-right">${o.active_batches}</td>
+      <td class="p-2"><span class="px-2 py-0.5 rounded text-xs ${o.is_active ? 'bg-green-100 text-green-800' : 'bg-red-200 text-red-900'}">${o.is_active ? 'ACTIVE' : 'DISABLED'}</span></td>
+      <td class="p-2 text-xs">${o.created_at}</td>
+      <td class="p-2"><button onclick="toggleOffice('${o.office_id}')" class="text-xs underline text-blue-700">${o.is_active ? 'Disable' : 'Enable'}</button></td>
+    </tr>
+  `).join("");
+
+  document.getElementById("saUserTable").innerHTML = users.map(u => `
+    <tr class="border-b ${u.is_active ? '' : 'bg-red-50 text-slate-400'}">
+      <td class="p-2 font-medium">${u.office_name || u.office_id}</td>
+      <td class="p-2 font-mono">${u.username}</td>
+      <td class="p-2">${u.full_name}</td>
+      <td class="p-2 uppercase text-xs font-semibold">${u.role}</td>
+      <td class="p-2"><span class="px-2 py-0.5 rounded text-xs ${u.is_active ? 'bg-green-100 text-green-800' : 'bg-red-200 text-red-900'}">${u.is_active ? 'ACTIVE' : 'DISABLED'}</span></td>
+      <td class="p-2 space-x-3">
+        <button onclick="resetOfficeUserPwd(${u.id})" class="text-xs underline text-red-700">Reset Password</button>
+        <button onclick="toggleOfficeUser(${u.id})" class="text-xs underline text-blue-700">${u.is_active ? 'Disable' : 'Enable'}</button>
+      </td>
+    </tr>
+  `).join("") || `<tr><td colspan="6" class="p-4 text-center text-slate-400">No office users created yet.</td></tr>`;
+}
+
+document.getElementById("saOfficeForm").onsubmit = async (e) => {
+  e.preventDefault();
+  const msg = document.getElementById("saOffMsg");
+  const fd = new FormData();
+  fd.append("office_name", document.getElementById("saOffName").value);
+  fd.append("office_code", document.getElementById("saOffCode").value);
+  try {
+    const res = await (await api("/api/admin/offices", { method: "POST", body: fd })).json();
+    msg.textContent = res.message;
+    msg.className = "text-xs text-green-700 font-medium";
+    document.getElementById("saOfficeForm").reset();
+    loadSuperAdmin();
+  } catch (err) {
+    msg.textContent = err.message;
+    msg.className = "text-xs text-red-600 font-medium";
+  }
+};
+
+document.getElementById("saUserForm").onsubmit = async (e) => {
+  e.preventDefault();
+  const msg = document.getElementById("saUserMsg");
+  const fd = new FormData();
+  fd.append("office_id", document.getElementById("saUserOffice").value);
+  fd.append("username", document.getElementById("saUsername").value);
+  fd.append("role", document.getElementById("saUserRole").value);
+  fd.append("full_name", document.getElementById("saUserFull").value);
+  fd.append("password", document.getElementById("saUserPass").value);
+  try {
+    const res = await (await api("/api/admin/users", { method: "POST", body: fd })).json();
+    msg.textContent = res.message;
+    msg.className = "text-xs text-green-700 font-medium";
+    document.getElementById("saUserForm").reset();
+    loadSuperAdmin();
+  } catch (err) {
+    msg.textContent = err.message;
+    msg.className = "text-xs text-red-600 font-medium";
+  }
+};
+
+async function toggleOffice(officeId) {
+  await api(`/api/admin/offices/${encodeURIComponent(officeId)}/toggle`, { method: "POST" });
+  loadSuperAdmin();
+}
+
+async function toggleOfficeUser(userId) {
+  await api(`/api/admin/users/${userId}/toggle`, { method: "POST" });
+  loadSuperAdmin();
+}
+
+async function resetOfficeUserPwd(userId) {
+  const pwd = prompt("Enter new password (min 6 characters):");
+  if (!pwd) return;
+  const fd = new FormData();
+  fd.append("new_password", pwd);
+  try {
+    const res = await (await api(`/api/admin/users/${userId}/reset-password`, { method: "POST", body: fd })).json();
+    alert(res.message);
+  } catch (err) {
+    alert(err.message);
+  }
+}
+
+// ---------------- STRICT SUPERVISOR DELETE MODAL LOGIC ----------------
 const deleteSummaryCache = {};
 let pendingDeleteAction = null;
 
@@ -630,7 +844,18 @@ document.getElementById("supDeleteForm").onsubmit = async (e) => {
 
 function initApp() {
   document.getElementById("loginView").classList.add("hidden");
+  if (currentUser.role === "superadmin") {
+    document.getElementById("appView").classList.add("hidden");
+    document.getElementById("superAdminView").classList.remove("hidden");
+    document.getElementById("saBadge").textContent = currentUser.username;
+    loadSuperAdmin();
+    return;
+  }
+
+  document.getElementById("superAdminView").classList.add("hidden");
   document.getElementById("appView").classList.remove("hidden");
+  const offName = currentUser.office_name || "BPC";
+  document.getElementById("officeHeaderTitle").textContent = `${offName} — BPC Revenue & BNPL Management`;
   document.getElementById("userBadge").textContent = `${currentUser.full_name} (${currentUser.role.toUpperCase()})`;
   if (currentUser.role === "supervisor") {
     document.getElementById("auditTabBtn").classList.remove("hidden");
