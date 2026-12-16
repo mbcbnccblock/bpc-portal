@@ -840,7 +840,10 @@ def compute_custom_report(
     SELECT
         {g_col} AS group_key,
         {g_label} AS group_label,
-        COUNT(*) AS invoice_count,
+        COUNT(CASE
+            WHEN UPPER(TRIM(COALESCE(invoice_number, ''))) NOT IN ('', '-', '0', 'NA', 'N/A', 'NIL', 'NONE')
+            THEN 1
+        END) AS invoice_count,
         SUM(articles) AS articles,
         ROUND(SUM(amount)::NUMERIC, 2)::DOUBLE PRECISION AS total_amount,
         ROUND(SUM(base_tariff)::NUMERIC, 2)::DOUBLE PRECISION AS base_tariff,
