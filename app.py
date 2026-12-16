@@ -2,7 +2,7 @@ import hashlib
 import hmac
 import io
 import os
-from datetime import datetime
+from datetime import date, datetime
 from typing import Optional
 
 import psycopg2
@@ -12,6 +12,7 @@ from fastapi.responses import HTMLResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from itsdangerous import BadSignature, URLSafeTimedSerializer
 from openpyxl import Workbook, load_workbook
+from openpyxl.styles import Font, PatternFill
 
 APP_SECRET = os.environ.get("APP_SECRET", "change-this-secret-key-in-production")
 DATABASE_URL = os.environ.get("DATABASE_URL", "")
@@ -28,6 +29,19 @@ FY_MONTHS = [
     "October", "November", "December", "January", "February", "March"
 ]
 MONTH_ORDER = {m: i + 1 for i, m in enumerate(FY_MONTHS)}
+
+VALID_PAYMENT_MODES = {
+    "neft": "NEFT/RTGS",
+    "rtgs": "NEFT/RTGS",
+    "neft/rtgs": "NEFT/RTGS",
+    "cheque": "Cheque",
+    "dd": "DD",
+    "upi": "Online/UPI",
+    "online": "Online/UPI",
+    "online/upi": "Online/UPI",
+    "cash": "Cash",
+    "adjustment": "Adjustment",
+}
 
 # GL Code in Row 3 -> DB Column mapping
 GL_TO_DB = {
@@ -147,8 +161,17 @@ def init_db():
                 rev_fgn_sp_merch DOUBLE PRECISION NOT NULL DEFAULT 0,
                 rev_parcel DOUBLE PRECISION NOT NULL DEFAULT 0,
                 rev_sp_inland_doc DOUBLE PRECISION NOT NULL DEFAULT 0,
-                rev_sp_inland_parcel DOUBLE PRECISION NOT NULL DEFAULT 0
+                rev_sp_inland_parcel DOUBLE PRECISION NOT NULL DEFAULT 0,
+                is_deleted INTEGER NOT NULL DEFAULT 0,
+                deleted_by TEXT,
+                deleted_at TEXT,
+                delete_reason TEXT
             );
+
+            ALTER TABLE monthly_records ADD COLUMN IF NOT EXISTS is_deleted INTEGER NOT NULL DEFAULT 0;
+            ALTER TABLE monthly_records ADD COLUMN IF NOT EXISTS deleted_by TEXT;
+            ALTER TABLE monthly_records ADD COLUMN IF NOT EXISTS deleted_at TEXT;
+            ALTER TABLE monthly_records ADD COLUMN IF NOT EXISTS delete_reason TEXT;
 
             CREATE INDEX IF NOT EXISTS idx_records_fy_month ON monthly_records(financial_year, month_order);
             CREATE INDEX IF NOT EXISTS idx_records_contract ON monthly_records(contract_id);
@@ -210,6 +233,16 @@ def log_audit(conn, action: str, user: dict, details: str):
         )
 
 
+def verify_supervisor_password(conn, username: str, password: str):
+    if not password:
+        raise HTTPException(status_code=403, detail="Supervisor password confirmation is required")
+    with conn.cursor() as cur:
+        cur.execute("SELECT password_hash, role FROM users WHERE username = %s", (username,))
+        row = cur.fetchone()
+    if not row or row["role"] != "supervisor" or not hmac.compare_digest(row["password_hash"], hash_password(password)):
+        raise HTTPException(status_code=403, detail="Invalid supervisor password. Deletion denied.")
+
+
 def get_current_user(authorization: Optional[str] = Header(None)):
     if not authorization or not authorization.startswith("Bearer "):
         raise HTTPException(status_code=401, detail="Authentication required")
@@ -249,6 +282,20 @@ def to_clean_str(val) -> str:
     if isinstance(val, float) and val.is_integer():
         return str(int(val))
     return str(val).strip()
+
+
+def parse_excel_date(val) -> Optional[str]:
+    if val is None or val == "":
+        return None
+    if isinstance(val, (datetime, date)):
+        return val.strftime("%Y-%m-%d")
+    s = str(val).strip()
+    for fmt in ("%Y-%m-%d", "%d-%m-%Y", "%d/%m/%Y", "%Y/%m/%d", "%d.%m.%Y", "%d-%b-%Y", "%d %b %Y"):
+        try:
+            return datetime.strptime(s, fmt).strftime("%Y-%m-%d")
+        except ValueError:
+            continue
+    return None
 
 
 # ---------------- AUTH ----------------
@@ -292,7 +339,7 @@ def change_password(
     return {"message": "Password updated successfully"}
 
 
-# ---------------- UPLOAD & SUPERVISOR DELETE ----------------
+# ---------------- UPLOAD, ENTRIES & SUPERVISOR DELETE ----------------
 
 @app.get("/api/batches")
 def list_batches(user: dict = Depends(get_current_user)):
@@ -464,12 +511,14 @@ async def upload_excel(
 def delete_batch(
     batch_id: int,
     reason: str = Form(...),
+    supervisor_password: str = Form(...),
     user: dict = Depends(require_supervisor),
 ):
     if not reason.strip():
         raise HTTPException(status_code=400, detail="Deletion reason is required")
     conn = get_db()
     try:
+        verify_supervisor_password(conn, user["username"], supervisor_password)
         with conn.cursor() as cur:
             cur.execute("SELECT * FROM upload_batches WHERE id = %s", (batch_id,))
             batch = cur.fetchone()
@@ -479,7 +528,10 @@ def delete_batch(
                 raise HTTPException(status_code=400, detail="Batch is already deleted")
 
             now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-            cur.execute("DELETE FROM monthly_records WHERE batch_id = %s", (batch_id,))
+            cur.execute(
+                "UPDATE monthly_records SET is_deleted = 1, deleted_by = %s, deleted_at = %s, delete_reason = %s WHERE batch_id = %s AND is_deleted = 0",
+                (user["username"], now_str, f"Batch deleted: {reason.strip()}", batch_id),
+            )
             cur.execute(
                 "UPDATE upload_batches SET status = 'DELETED', deleted_by = %s, deleted_at = %s, delete_reason = %s WHERE id = %s",
                 (user["username"], now_str, reason.strip(), batch_id),
@@ -494,6 +546,95 @@ def delete_batch(
     finally:
         conn.close()
     return {"message": f"Batch #{batch_id} deleted. You can now re-upload {batch['month_name']} ({batch['financial_year']})."}
+
+
+@app.get("/api/records")
+def list_records(
+    financial_year: str,
+    month_name: Optional[str] = None,
+    search: Optional[str] = None,
+    include_deleted: bool = False,
+    user: dict = Depends(get_current_user),
+):
+    if include_deleted and user.get("role") != "supervisor":
+        include_deleted = False
+
+    conn = get_db()
+    try:
+        where = ["financial_year = %s"]
+        params = [financial_year]
+
+        if not include_deleted:
+            where.append("is_deleted = 0")
+        if month_name and month_name != "ALL":
+            where.append("month_name = %s")
+            params.append(month_name)
+        if search and search.strip():
+            where.append(
+                "(customer_name ILIKE %s OR customer_id ILIKE %s OR contract_id ILIKE %s OR COALESCE(invoice_number, '') ILIKE %s)"
+            )
+            q = f"%{search.strip()}%"
+            params.extend([q, q, q, q])
+
+        sql = f"""
+        SELECT id, batch_id, financial_year, month_name, customer_name, category,
+               customer_id, contract_id, account_type, invoice_number, articles, amount,
+               is_deleted, deleted_by, deleted_at, delete_reason
+        FROM monthly_records
+        WHERE {' AND '.join(where)}
+        ORDER BY month_order DESC, id DESC
+        LIMIT 500
+        """
+        with conn.cursor() as cur:
+            cur.execute(sql, params)
+            rows = cur.fetchall()
+        return [dict(r) for r in rows]
+    finally:
+        conn.close()
+
+
+@app.post("/api/records/{record_id}/delete")
+def delete_record(
+    record_id: int,
+    reason: str = Form(...),
+    supervisor_password: str = Form(...),
+    user: dict = Depends(require_supervisor),
+):
+    if not reason.strip():
+        raise HTTPException(status_code=400, detail="Deletion reason is required")
+    conn = get_db()
+    try:
+        verify_supervisor_password(conn, user["username"], supervisor_password)
+        with conn.cursor() as cur:
+            cur.execute("SELECT * FROM monthly_records WHERE id = %s AND is_deleted = 0", (record_id,))
+            rec = cur.fetchone()
+            if not rec:
+                raise HTTPException(status_code=404, detail="Billing entry not found or already deleted")
+
+            now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+            cur.execute(
+                "UPDATE monthly_records SET is_deleted = 1, deleted_by = %s, deleted_at = %s, delete_reason = %s WHERE id = %s",
+                (user["username"], now_str, reason.strip(), record_id),
+            )
+            cur.execute(
+                """UPDATE upload_batches
+                   SET row_count = GREATEST(row_count - 1, 0),
+                       total_articles = GREATEST(total_articles - %s, 0),
+                       total_amount = ROUND(GREATEST(total_amount - %s, 0)::NUMERIC, 2)::DOUBLE PRECISION
+                   WHERE id = %s""",
+                (rec["articles"], rec["amount"], rec["batch_id"]),
+            )
+        inv_txt = rec["invoice_number"] or "N/A"
+        log_audit(
+            conn,
+            "ENTRY_DELETE",
+            user,
+            f"Deleted Entry #{record_id} ({rec['customer_name']} | {rec['contract_id']} | Inv: {inv_txt} | {rec['month_name']} {rec['financial_year']} | Rs. {rec['amount']}). Reason: {reason.strip()}",
+        )
+        conn.commit()
+    finally:
+        conn.close()
+    return {"message": f"Billing Entry #{record_id} deleted successfully."}
 
 
 # ---------------- CUSTOMERS & BNPL PAYMENTS ----------------
@@ -520,12 +661,18 @@ def list_customers(account_type: Optional[str] = None, user: dict = Depends(get_
 def list_payments(
     financial_year: Optional[str] = None,
     contract_id: Optional[str] = None,
+    include_deleted: bool = False,
     user: dict = Depends(get_current_user),
 ):
+    if include_deleted and user.get("role") != "supervisor":
+        include_deleted = False
+
     conn = get_db()
     try:
-        sql = "SELECT * FROM bnpl_payments WHERE is_deleted = 0"
+        sql = "SELECT * FROM bnpl_payments WHERE 1=1"
         params = []
+        if not include_deleted:
+            sql += " AND is_deleted = 0"
         if financial_year:
             sql += " AND financial_year = %s"
             params.append(financial_year)
@@ -539,6 +686,223 @@ def list_payments(
         return [dict(r) for r in rows]
     finally:
         conn.close()
+
+
+@app.get("/api/payments/template")
+def download_payments_template(user: dict = Depends(get_current_user)):
+    conn = get_db()
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                "SELECT contract_id, customer_id, customer_name, category FROM customers WHERE account_type = 'BNPL' ORDER BY customer_name ASC"
+            )
+            bnpl_custs = cur.fetchall()
+    finally:
+        conn.close()
+
+    wb = Workbook()
+
+    # Sheet 1: Upload template
+    ws = wb.active
+    ws.title = "BNPL Payments"
+    headers = [
+        "Contract ID",
+        "Customer Name (Optional)",
+        "Payment Date (YYYY-MM-DD)",
+        "Amount",
+        "Payment Mode",
+        "Reference No",
+        "Invoice No",
+        "Remarks",
+    ]
+    ws.append(headers)
+    header_fill = PatternFill(start_color="B91C1C", end_color="B91C1C", fill_type="solid")
+    header_font = Font(color="FFFFFF", bold=True)
+    for col_idx in range(1, len(headers) + 1):
+        cell = ws.cell(row=1, column=col_idx)
+        cell.fill = header_fill
+        cell.font = header_font
+
+    widths = [20, 32, 26, 15, 18, 22, 18, 28]
+    for i, w in enumerate(widths, start=1):
+        ws.column_dimensions[chr(64 + i)].width = w
+
+    # Sheet 2: Active BNPL Customer Contract Reference
+    ws2 = wb.create_sheet("Active BNPL Customers")
+    ws2.append(["Contract ID", "Customer ID", "Customer Name", "Category"])
+    for col_idx in range(1, 5):
+        cell = ws2.cell(row=1, column=col_idx)
+        cell.fill = PatternFill(start_color="1E293B", end_color="1E293B", fill_type="solid")
+        cell.font = header_font
+    for c in bnpl_custs:
+        ws2.append([c["contract_id"], c["customer_id"], c["customer_name"], c["category"] or ""])
+    for i, w in enumerate([22, 18, 36, 14], start=1):
+        ws2.column_dimensions[chr(64 + i)].width = w
+
+    # Sheet 3: Instructions
+    ws3 = wb.create_sheet("Instructions")
+    instructions = [
+        ["BNPL Payments Bulk Upload Instructions"],
+        ["1. Fill payment entries in the 'BNPL Payments' sheet starting from Row 2."],
+        ["2. Required columns: Contract ID, Payment Date, Amount, Payment Mode."],
+        ["3. Contract ID must match an existing customer (check 'Active BNPL Customers' sheet)."],
+        ["4. Payment Date formats supported: YYYY-MM-DD (e.g., 2026-12-16), DD-MM-YYYY, or DD/MM/YYYY."],
+        ["5. Valid Payment Modes: NEFT/RTGS, Cheque, DD, Online/UPI, Cash, Adjustment."],
+        ["6. Do not rename or delete the Row 1 headers in 'BNPL Payments'."],
+    ]
+    for row in instructions:
+        ws3.append(row)
+    ws3.cell(row=1, column=1).font = Font(bold=True, size=12)
+    ws3.column_dimensions["A"].width = 85
+
+    buf = io.BytesIO()
+    wb.save(buf)
+    buf.seek(0)
+    return StreamingResponse(
+        buf,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": "attachment; filename=BNPL_Payments_Upload_Template.xlsx"},
+    )
+
+
+@app.post("/api/payments/upload")
+async def upload_payments_excel(
+    financial_year: str = Form(...),
+    file: UploadFile = File(...),
+    user: dict = Depends(get_current_user),
+):
+    if not file.filename.lower().endswith((".xlsx", ".xlsm")):
+        raise HTTPException(status_code=400, detail="Please upload an .xlsx or .xlsm Excel file")
+
+    content = await file.read()
+    try:
+        wb = load_workbook(io.BytesIO(content), data_only=True)
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=f"Could not read Excel file: {e}")
+
+    ws = wb["BNPL Payments"] if "BNPL Payments" in wb.sheetnames else wb.active
+
+    col_map = {}
+    for c_idx in range(1, min(ws.max_column + 1, 20)):
+        h = to_clean_str(ws.cell(row=1, column=c_idx).value).lower()
+        if "contract" in h:
+            col_map["contract_id"] = c_idx
+        elif "date" in h:
+            col_map["payment_date"] = c_idx
+        elif "amount" in h:
+            col_map["amount"] = c_idx
+        elif "mode" in h:
+            col_map["payment_mode"] = c_idx
+        elif "ref" in h or "utr" in h or "cheque" in h:
+            col_map["reference_no"] = c_idx
+        elif "invoice" in h:
+            col_map["invoice_number"] = c_idx
+        elif "remark" in h:
+            col_map["remarks"] = c_idx
+
+    defaults = {
+        "contract_id": 1,
+        "payment_date": 3,
+        "amount": 4,
+        "payment_mode": 5,
+        "reference_no": 6,
+        "invoice_number": 7,
+        "remarks": 8,
+    }
+    for k, idx in defaults.items():
+        col_map.setdefault(k, idx)
+
+    conn = get_db()
+    try:
+        with conn.cursor() as cur:
+            cur.execute("SELECT contract_id, customer_id, customer_name FROM customers")
+            cust_map = {row["contract_id"]: row for row in cur.fetchall()}
+
+        errors = []
+        valid_rows = []
+        now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+
+        for r in range(2, ws.max_row + 1):
+            contract_id = to_clean_str(ws.cell(row=r, column=col_map["contract_id"]).value)
+            raw_date = ws.cell(row=r, column=col_map["payment_date"]).value
+            raw_amount = ws.cell(row=r, column=col_map["amount"]).value
+            raw_mode = to_clean_str(ws.cell(row=r, column=col_map["payment_mode"]).value)
+            ref_no = to_clean_str(ws.cell(row=r, column=col_map["reference_no"]).value)
+            inv_no = to_clean_str(ws.cell(row=r, column=col_map["invoice_number"]).value)
+            remarks = to_clean_str(ws.cell(row=r, column=col_map["remarks"]).value)
+
+            if not contract_id and (raw_date is None or raw_date == "") and to_float(raw_amount) == 0:
+                continue
+
+            row_errs = []
+            if not contract_id:
+                row_errs.append("Contract ID is missing")
+            elif contract_id not in cust_map:
+                row_errs.append(f"Contract ID '{contract_id}' not found in customers")
+
+            parsed_date = parse_excel_date(raw_date)
+            if not parsed_date:
+                row_errs.append(f"Invalid Payment Date '{raw_date}' (use YYYY-MM-DD or DD-MM-YYYY)")
+
+            amount = round(to_float(raw_amount), 2)
+            if amount <= 0:
+                row_errs.append("Amount must be greater than 0")
+
+            mode = VALID_PAYMENT_MODES.get(raw_mode.lower(), raw_mode or "NEFT/RTGS")
+
+            if row_errs:
+                errors.append(f"Row {r}: " + "; ".join(row_errs))
+            else:
+                cust = cust_map[contract_id]
+                valid_rows.append((
+                    financial_year,
+                    cust["customer_id"],
+                    contract_id,
+                    cust["customer_name"],
+                    inv_no,
+                    parsed_date,
+                    amount,
+                    mode,
+                    ref_no,
+                    remarks,
+                    user["username"],
+                    now_str,
+                ))
+
+        if errors:
+            preview = "\n".join(errors[:15])
+            if len(errors) > 15:
+                preview += f"\n...and {len(errors) - 15} more error(s)."
+            raise HTTPException(status_code=400, detail=f"Excel rejected (no rows saved). Fix these errors:\n{preview}")
+
+        if not valid_rows:
+            raise HTTPException(status_code=400, detail="No valid payment rows found in the uploaded Excel file.")
+
+        total_amount = round(sum(row[6] for row in valid_rows), 2)
+        with conn.cursor() as cur:
+            cur.executemany(
+                """INSERT INTO bnpl_payments
+                   (financial_year, customer_id, contract_id, customer_name, invoice_number,
+                    payment_date, amount, payment_mode, reference_no, remarks, entered_by, created_at)
+                   VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)""",
+                valid_rows,
+            )
+
+        log_audit(
+            conn,
+            "BNPL_PAYMENT_BULK_UPLOAD",
+            user,
+            f"Uploaded {len(valid_rows)} BNPL payments via Excel ({file.filename}) | FY {financial_year} | Total Rs. {total_amount}",
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+    return {
+        "message": f"Successfully uploaded {len(valid_rows)} BNPL payments (Total: Rs. {total_amount})",
+        "count": len(valid_rows),
+        "total_amount": total_amount,
+    }
 
 
 @app.post("/api/payments")
@@ -591,12 +955,14 @@ def add_payment(
 def delete_payment(
     payment_id: int,
     reason: str = Form(...),
+    supervisor_password: str = Form(...),
     user: dict = Depends(require_supervisor),
 ):
     if not reason.strip():
         raise HTTPException(status_code=400, detail="Reason is required")
     conn = get_db()
     try:
+        verify_supervisor_password(conn, user["username"], supervisor_password)
         with conn.cursor() as cur:
             cur.execute("SELECT * FROM bnpl_payments WHERE id = %s AND is_deleted = 0", (payment_id,))
             p = cur.fetchone()
@@ -659,7 +1025,7 @@ def compute_dues_data(
         LEFT JOIN (
             SELECT customer_id, SUM(articles) AS total_articles, SUM(amount) AS total_billed
             FROM monthly_records
-            WHERE financial_year = %s AND month_order <= %s
+            WHERE is_deleted = 0 AND financial_year = %s AND month_order <= %s
             GROUP BY customer_id
         ) b ON c.customer_id = b.customer_id
         LEFT JOIN (
@@ -689,7 +1055,7 @@ def compute_dues_data(
         LEFT JOIN (
             SELECT contract_id, SUM(articles) AS total_articles, SUM(amount) AS total_billed
             FROM monthly_records
-            WHERE financial_year = %s AND month_order <= %s
+            WHERE is_deleted = 0 AND financial_year = %s AND month_order <= %s
             GROUP BY contract_id
         ) b ON c.contract_id = b.contract_id
         LEFT JOIN (
@@ -785,7 +1151,7 @@ def compute_custom_report(
     mail_type: Optional[str] = None,
     group_by: str = "customer",
 ):
-    where = ["financial_year = %s"]
+    where = ["is_deleted = 0", "financial_year = %s"]
     params = [financial_year]
 
     if months:
@@ -948,13 +1314,13 @@ def get_dashboard(financial_year: str, user: dict = Depends(get_current_user)):
                     COUNT(DISTINCT contract_id) AS active_contracts,
                     COALESCE(SUM(articles), 0) AS total_articles,
                     ROUND(COALESCE(SUM(amount), 0)::NUMERIC, 2)::DOUBLE PRECISION AS total_revenue
-                   FROM monthly_records WHERE financial_year = %s""",
+                   FROM monthly_records WHERE is_deleted = 0 AND financial_year = %s""",
                 (financial_year,),
             )
             totals = cur.fetchone()
 
             cur.execute(
-                "SELECT ROUND(COALESCE(SUM(amount), 0)::NUMERIC, 2)::DOUBLE PRECISION AS total FROM monthly_records WHERE financial_year = %s AND account_type = 'BNPL'",
+                "SELECT ROUND(COALESCE(SUM(amount), 0)::NUMERIC, 2)::DOUBLE PRECISION AS total FROM monthly_records WHERE is_deleted = 0 AND financial_year = %s AND account_type = 'BNPL'",
                 (financial_year,),
             )
             bnpl_billed = cur.fetchone()["total"]
@@ -968,7 +1334,7 @@ def get_dashboard(financial_year: str, user: dict = Depends(get_current_user)):
             cur.execute(
                 """SELECT MAX(month_name) AS month_name, SUM(articles) AS articles,
                           ROUND(SUM(amount)::NUMERIC, 2)::DOUBLE PRECISION AS revenue
-                   FROM monthly_records WHERE financial_year = %s
+                   FROM monthly_records WHERE is_deleted = 0 AND financial_year = %s
                    GROUP BY month_order ORDER BY month_order ASC""",
                 (financial_year,),
             )
