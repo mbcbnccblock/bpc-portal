@@ -2,10 +2,11 @@ import hashlib
 import hmac
 import io
 import os
-import sqlite3
 from datetime import datetime
 from typing import Optional
 
+import psycopg2
+from psycopg2.extras import RealDictCursor
 from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, UploadFile
 from fastapi.responses import HTMLResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
@@ -13,7 +14,13 @@ from itsdangerous import BadSignature, URLSafeTimedSerializer
 from openpyxl import Workbook, load_workbook
 
 APP_SECRET = os.environ.get("APP_SECRET", "change-this-secret-key-in-production")
-DB_PATH = os.environ.get("DB_PATH", "postal_billing.db")
+DATABASE_URL = os.environ.get("DATABASE_URL", "")
+if DATABASE_URL.startswith("postgres://"):
+    DATABASE_URL = DATABASE_URL.replace("postgres://", "postgresql://", 1)
+
+if not DATABASE_URL:
+    raise RuntimeError("DATABASE_URL environment variable is not set! Add Neon PostgreSQL URL in Render Environment.")
+
 serializer = URLSafeTimedSerializer(APP_SECRET)
 
 FY_MONTHS = [
@@ -61,10 +68,7 @@ app = FastAPI(title="BPC Billing, BNPL Dues & Analytics Portal")
 
 
 def get_db():
-    conn = sqlite3.connect(DB_PATH)
-    conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA foreign_keys = ON")
-    return conn
+    return psycopg2.connect(DATABASE_URL, cursor_factory=RealDictCursor)
 
 
 def hash_password(password: str) -> str:
@@ -73,135 +77,137 @@ def hash_password(password: str) -> str:
 
 def init_db():
     conn = get_db()
-    cur = conn.cursor()
-    cur.executescript("""
-    CREATE TABLE IF NOT EXISTS users (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        username TEXT UNIQUE NOT NULL,
-        password_hash TEXT NOT NULL,
-        role TEXT NOT NULL CHECK(role IN ('supervisor', 'operator')),
-        full_name TEXT NOT NULL
-    );
+    try:
+        with conn.cursor() as cur:
+            cur.execute("""
+            CREATE TABLE IF NOT EXISTS users (
+                id SERIAL PRIMARY KEY,
+                username TEXT UNIQUE NOT NULL,
+                password_hash TEXT NOT NULL,
+                role TEXT NOT NULL CHECK(role IN ('supervisor', 'operator')),
+                full_name TEXT NOT NULL
+            );
 
-    CREATE TABLE IF NOT EXISTS customers (
-        contract_id TEXT PRIMARY KEY,
-        customer_id TEXT NOT NULL,
-        customer_name TEXT NOT NULL,
-        category TEXT,
-        account_type TEXT,
-        first_seen_fy TEXT,
-        first_seen_month TEXT,
-        created_at TEXT NOT NULL
-    );
+            CREATE TABLE IF NOT EXISTS customers (
+                contract_id TEXT PRIMARY KEY,
+                customer_id TEXT NOT NULL,
+                customer_name TEXT NOT NULL,
+                category TEXT,
+                account_type TEXT,
+                first_seen_fy TEXT,
+                first_seen_month TEXT,
+                created_at TEXT NOT NULL
+            );
 
-    CREATE TABLE IF NOT EXISTS upload_batches (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        financial_year TEXT NOT NULL,
-        month_name TEXT NOT NULL,
-        month_order INTEGER NOT NULL,
-        filename TEXT NOT NULL,
-        row_count INTEGER NOT NULL DEFAULT 0,
-        total_articles INTEGER NOT NULL DEFAULT 0,
-        total_amount REAL NOT NULL DEFAULT 0,
-        uploaded_by TEXT NOT NULL,
-        uploaded_at TEXT NOT NULL,
-        status TEXT NOT NULL DEFAULT 'ACTIVE' CHECK(status IN ('ACTIVE', 'DELETED')),
-        deleted_by TEXT,
-        deleted_at TEXT,
-        delete_reason TEXT
-    );
+            CREATE TABLE IF NOT EXISTS upload_batches (
+                id SERIAL PRIMARY KEY,
+                financial_year TEXT NOT NULL,
+                month_name TEXT NOT NULL,
+                month_order INTEGER NOT NULL,
+                filename TEXT NOT NULL,
+                row_count INTEGER NOT NULL DEFAULT 0,
+                total_articles INTEGER NOT NULL DEFAULT 0,
+                total_amount DOUBLE PRECISION NOT NULL DEFAULT 0,
+                uploaded_by TEXT NOT NULL,
+                uploaded_at TEXT NOT NULL,
+                status TEXT NOT NULL DEFAULT 'ACTIVE' CHECK(status IN ('ACTIVE', 'DELETED')),
+                deleted_by TEXT,
+                deleted_at TEXT,
+                delete_reason TEXT
+            );
 
-    CREATE TABLE IF NOT EXISTS monthly_records (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        batch_id INTEGER NOT NULL REFERENCES upload_batches(id),
-        financial_year TEXT NOT NULL,
-        month_name TEXT NOT NULL,
-        month_order INTEGER NOT NULL,
-        customer_name TEXT NOT NULL,
-        category TEXT,
-        customer_id TEXT NOT NULL,
-        contract_id TEXT NOT NULL,
-        account_type TEXT,
-        invoice_number TEXT,
-        articles INTEGER NOT NULL DEFAULT 0,
-        amount REAL NOT NULL DEFAULT 0,
-        base_tariff REAL NOT NULL DEFAULT 0,
-        cgst REAL NOT NULL DEFAULT 0,
-        sgst REAL NOT NULL DEFAULT 0,
-        igst REAL NOT NULL DEFAULT 0,
-        disc_business_parcel REAL NOT NULL DEFAULT 0,
-        disc_sp_inland_doc REAL NOT NULL DEFAULT 0,
-        disc_sp_inland_parcel REAL NOT NULL DEFAULT 0,
-        rev_24_sp_doc REAL NOT NULL DEFAULT 0,
-        rev_24_sp_parcel REAL NOT NULL DEFAULT 0,
-        rev_24_spp_parspl REAL NOT NULL DEFAULT 0,
-        rev_48_sp_doc REAL NOT NULL DEFAULT 0,
-        rev_business_parcel REAL NOT NULL DEFAULT 0,
-        rev_fgn_air_parcel REAL NOT NULL DEFAULT 0,
-        rev_fgn_sp_doc REAL NOT NULL DEFAULT 0,
-        rev_fgn_sp_merch REAL NOT NULL DEFAULT 0,
-        rev_parcel REAL NOT NULL DEFAULT 0,
-        rev_sp_inland_doc REAL NOT NULL DEFAULT 0,
-        rev_sp_inland_parcel REAL NOT NULL DEFAULT 0
-    );
+            CREATE TABLE IF NOT EXISTS monthly_records (
+                id SERIAL PRIMARY KEY,
+                batch_id INTEGER NOT NULL REFERENCES upload_batches(id),
+                financial_year TEXT NOT NULL,
+                month_name TEXT NOT NULL,
+                month_order INTEGER NOT NULL,
+                customer_name TEXT NOT NULL,
+                category TEXT,
+                customer_id TEXT NOT NULL,
+                contract_id TEXT NOT NULL,
+                account_type TEXT,
+                invoice_number TEXT,
+                articles INTEGER NOT NULL DEFAULT 0,
+                amount DOUBLE PRECISION NOT NULL DEFAULT 0,
+                base_tariff DOUBLE PRECISION NOT NULL DEFAULT 0,
+                cgst DOUBLE PRECISION NOT NULL DEFAULT 0,
+                sgst DOUBLE PRECISION NOT NULL DEFAULT 0,
+                igst DOUBLE PRECISION NOT NULL DEFAULT 0,
+                disc_business_parcel DOUBLE PRECISION NOT NULL DEFAULT 0,
+                disc_sp_inland_doc DOUBLE PRECISION NOT NULL DEFAULT 0,
+                disc_sp_inland_parcel DOUBLE PRECISION NOT NULL DEFAULT 0,
+                rev_24_sp_doc DOUBLE PRECISION NOT NULL DEFAULT 0,
+                rev_24_sp_parcel DOUBLE PRECISION NOT NULL DEFAULT 0,
+                rev_24_spp_parspl DOUBLE PRECISION NOT NULL DEFAULT 0,
+                rev_48_sp_doc DOUBLE PRECISION NOT NULL DEFAULT 0,
+                rev_business_parcel DOUBLE PRECISION NOT NULL DEFAULT 0,
+                rev_fgn_air_parcel DOUBLE PRECISION NOT NULL DEFAULT 0,
+                rev_fgn_sp_doc DOUBLE PRECISION NOT NULL DEFAULT 0,
+                rev_fgn_sp_merch DOUBLE PRECISION NOT NULL DEFAULT 0,
+                rev_parcel DOUBLE PRECISION NOT NULL DEFAULT 0,
+                rev_sp_inland_doc DOUBLE PRECISION NOT NULL DEFAULT 0,
+                rev_sp_inland_parcel DOUBLE PRECISION NOT NULL DEFAULT 0
+            );
 
-    CREATE INDEX IF NOT EXISTS idx_records_fy_month ON monthly_records(financial_year, month_order);
-    CREATE INDEX IF NOT EXISTS idx_records_contract ON monthly_records(contract_id);
-    CREATE INDEX IF NOT EXISTS idx_records_customer ON monthly_records(customer_id);
+            CREATE INDEX IF NOT EXISTS idx_records_fy_month ON monthly_records(financial_year, month_order);
+            CREATE INDEX IF NOT EXISTS idx_records_contract ON monthly_records(contract_id);
+            CREATE INDEX IF NOT EXISTS idx_records_customer ON monthly_records(customer_id);
 
-    CREATE TABLE IF NOT EXISTS bnpl_payments (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        financial_year TEXT NOT NULL,
-        customer_id TEXT NOT NULL,
-        contract_id TEXT NOT NULL,
-        customer_name TEXT NOT NULL,
-        invoice_number TEXT,
-        payment_date TEXT NOT NULL,
-        amount REAL NOT NULL,
-        payment_mode TEXT NOT NULL,
-        reference_no TEXT,
-        remarks TEXT,
-        entered_by TEXT NOT NULL,
-        created_at TEXT NOT NULL,
-        is_deleted INTEGER NOT NULL DEFAULT 0,
-        deleted_by TEXT,
-        deleted_at TEXT,
-        delete_reason TEXT
-    );
+            CREATE TABLE IF NOT EXISTS bnpl_payments (
+                id SERIAL PRIMARY KEY,
+                financial_year TEXT NOT NULL,
+                customer_id TEXT NOT NULL,
+                contract_id TEXT NOT NULL,
+                customer_name TEXT NOT NULL,
+                invoice_number TEXT,
+                payment_date TEXT NOT NULL,
+                amount DOUBLE PRECISION NOT NULL,
+                payment_mode TEXT NOT NULL,
+                reference_no TEXT,
+                remarks TEXT,
+                entered_by TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                is_deleted INTEGER NOT NULL DEFAULT 0,
+                deleted_by TEXT,
+                deleted_at TEXT,
+                delete_reason TEXT
+            );
 
-    CREATE TABLE IF NOT EXISTS audit_logs (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        action TEXT NOT NULL,
-        username TEXT NOT NULL,
-        role TEXT NOT NULL,
-        details TEXT NOT NULL,
-        created_at TEXT NOT NULL
-    );
-    """)
+            CREATE TABLE IF NOT EXISTS audit_logs (
+                id SERIAL PRIMARY KEY,
+                action TEXT NOT NULL,
+                username TEXT NOT NULL,
+                role TEXT NOT NULL,
+                details TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            );
+            """)
 
-    # Seed default users if empty
-    cur.execute("SELECT COUNT(*) FROM users")
-    if cur.fetchone()[0] == 0:
-        cur.execute(
-            "INSERT INTO users (username, password_hash, role, full_name) VALUES (?, ?, ?, ?)",
-            ("supervisor", hash_password("admin123"), "supervisor", "Supervisory Officer"),
-        )
-        cur.execute(
-            "INSERT INTO users (username, password_hash, role, full_name) VALUES (?, ?, ?, ?)",
-            ("operator", hash_password("user123"), "operator", "Data Entry Operator"),
-        )
-    conn.commit()
-    conn.close()
+            cur.execute("SELECT COUNT(*) AS cnt FROM users")
+            if cur.fetchone()["cnt"] == 0:
+                cur.execute(
+                    "INSERT INTO users (username, password_hash, role, full_name) VALUES (%s, %s, %s, %s)",
+                    ("supervisor", hash_password("admin123"), "supervisor", "Supervisory Officer"),
+                )
+                cur.execute(
+                    "INSERT INTO users (username, password_hash, role, full_name) VALUES (%s, %s, %s, %s)",
+                    ("operator", hash_password("user123"), "operator", "Data Entry Operator"),
+                )
+        conn.commit()
+    finally:
+        conn.close()
 
 
 init_db()
 
 
 def log_audit(conn, action: str, user: dict, details: str):
-    conn.execute(
-        "INSERT INTO audit_logs (action, username, role, details, created_at) VALUES (?, ?, ?, ?, ?)",
-        (action, user["username"], user["role"], details, datetime.now().strftime("%Y-%m-%d %H:%M:%S")),
-    )
+    with conn.cursor() as cur:
+        cur.execute(
+            "INSERT INTO audit_logs (action, username, role, details, created_at) VALUES (%s, %s, %s, %s, %s)",
+            (action, user["username"], user["role"], details, datetime.now().strftime("%Y-%m-%d %H:%M:%S")),
+        )
 
 
 def get_current_user(authorization: Optional[str] = Header(None)):
@@ -250,8 +256,12 @@ def to_clean_str(val) -> str:
 @app.post("/api/login")
 def login(username: str = Form(...), password: str = Form(...)):
     conn = get_db()
-    user = conn.execute("SELECT * FROM users WHERE username = ?", (username.strip(),)).fetchone()
-    conn.close()
+    try:
+        with conn.cursor() as cur:
+            cur.execute("SELECT * FROM users WHERE username = %s", (username.strip(),))
+            user = cur.fetchone()
+    finally:
+        conn.close()
     if not user or not hmac.compare_digest(user["password_hash"], hash_password(password)):
         raise HTTPException(status_code=401, detail="Invalid username or password")
     payload = {"username": user["username"], "role": user["role"], "full_name": user["full_name"]}
@@ -268,14 +278,17 @@ def change_password(
     if len(new_password) < 6:
         raise HTTPException(status_code=400, detail="New password must be at least 6 characters")
     conn = get_db()
-    row = conn.execute("SELECT * FROM users WHERE username = ?", (user["username"],)).fetchone()
-    if not row or not hmac.compare_digest(row["password_hash"], hash_password(old_password)):
+    try:
+        with conn.cursor() as cur:
+            cur.execute("SELECT * FROM users WHERE username = %s", (user["username"],))
+            row = cur.fetchone()
+            if not row or not hmac.compare_digest(row["password_hash"], hash_password(old_password)):
+                raise HTTPException(status_code=400, detail="Current password is incorrect")
+            cur.execute("UPDATE users SET password_hash = %s WHERE username = %s", (hash_password(new_password), user["username"]))
+        log_audit(conn, "PASSWORD_CHANGE", user, "Changed account password")
+        conn.commit()
+    finally:
         conn.close()
-        raise HTTPException(status_code=400, detail="Current password is incorrect")
-    conn.execute("UPDATE users SET password_hash = ? WHERE username = ?", (hash_password(new_password), user["username"]))
-    log_audit(conn, "PASSWORD_CHANGE", user, "Changed account password")
-    conn.commit()
-    conn.close()
     return {"message": "Password updated successfully"}
 
 
@@ -284,11 +297,13 @@ def change_password(
 @app.get("/api/batches")
 def list_batches(user: dict = Depends(get_current_user)):
     conn = get_db()
-    rows = conn.execute(
-        "SELECT * FROM upload_batches ORDER BY financial_year DESC, month_order DESC, id DESC"
-    ).fetchall()
-    conn.close()
-    return [dict(r) for r in rows]
+    try:
+        with conn.cursor() as cur:
+            cur.execute("SELECT * FROM upload_batches ORDER BY financial_year DESC, month_order DESC, id DESC")
+            rows = cur.fetchall()
+        return [dict(r) for r in rows]
+    finally:
+        conn.close()
 
 
 @app.post("/api/upload")
@@ -303,36 +318,20 @@ async def upload_excel(
     if not file.filename.lower().endswith((".xlsx", ".xlsm")):
         raise HTTPException(status_code=400, detail="Please upload an .xlsx or .xlsm Excel file")
 
-    conn = get_db()
-    existing = conn.execute(
-        "SELECT id, filename FROM upload_batches WHERE financial_year = ? AND month_name = ? AND status = 'ACTIVE'",
-        (financial_year, month_name),
-    ).fetchone()
-    if existing:
-        conn.close()
-        raise HTTPException(
-            status_code=409,
-            detail=f"{month_name} ({financial_year}) is already uploaded (Batch #{existing['id']} - {existing['filename']}). Supervisor must delete it before re-uploading."
-        )
-
     content = await file.read()
     try:
         wb = load_workbook(io.BytesIO(content), data_only=True)
     except Exception as e:
-        conn.close()
         raise HTTPException(status_code=400, detail=f"Could not read Excel file: {e}")
 
-    # Pick sheet matching month_name if present, otherwise active sheet
     ws = wb[month_name] if month_name in wb.sheetnames else wb.active
 
-    # Map Row 3 GL codes dynamically (fallback to standard column positions A-Z)
     gl_col_map = {}
     for col_idx in range(1, min(ws.max_column + 1, 35)):
         gl_val = to_clean_str(ws.cell(row=3, column=col_idx).value)
         if gl_val in GL_TO_DB:
             gl_col_map[GL_TO_DB[gl_val]] = col_idx
 
-    # Fallback indices (1-based) if GL row is missing
     default_cols = {
         "rev_24_sp_doc": 10, "rev_24_sp_parcel": 11, "rev_24_spp_parspl": 12,
         "rev_48_sp_doc": 13, "rev_business_parcel": 14, "rev_fgn_air_parcel": 15,
@@ -347,96 +346,110 @@ async def upload_excel(
     now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     m_order = MONTH_ORDER[month_name]
 
-    cur = conn.cursor()
-    cur.execute(
-        """INSERT INTO upload_batches
-           (financial_year, month_name, month_order, filename, uploaded_by, uploaded_at, status)
-           VALUES (?, ?, ?, ?, ?, ?, 'ACTIVE')""",
-        (financial_year, month_name, m_order, file.filename, user["username"], now_str),
-    )
-    batch_id = cur.lastrowid
-
-    row_count = 0
-    total_articles = 0
-    total_amount = 0.0
-    new_customers = 0
-
-    for r in range(4, ws.max_row + 1):
-        cust_name = to_clean_str(ws.cell(row=r, column=1).value)
-        category = to_clean_str(ws.cell(row=r, column=2).value)
-        cust_id = to_clean_str(ws.cell(row=r, column=3).value)
-        contract_id = to_clean_str(ws.cell(row=r, column=4).value)
-        acc_type = to_clean_str(ws.cell(row=r, column=5).value)
-        invoice_no = to_clean_str(ws.cell(row=r, column=6).value)
-
-        # Skip Grand Total row or blank trailing rows
-        if not cust_name or not contract_id or not cust_id:
-            continue
-
-        articles = to_int(ws.cell(row=r, column=7).value)
-        amount = to_float(ws.cell(row=r, column=8).value)
-        base_tariff = to_float(ws.cell(row=r, column=9).value)
-
-        # Fallback if Excel formula cache wasn't saved
-        if amount > 0 and base_tariff == 0:
-            base_tariff = round(amount / 1.18, 2)
-
-        vals = {field: to_float(ws.cell(row=r, column=col_i).value) for field, col_i in gl_col_map.items()}
-
-        # Upsert customer/contract master (handles mid-year additions automatically)
-        exists_c = cur.execute("SELECT contract_id FROM customers WHERE contract_id = ?", (contract_id,)).fetchone()
-        if not exists_c:
-            new_customers += 1
+    conn = get_db()
+    try:
+        with conn.cursor() as cur:
             cur.execute(
-                """INSERT INTO customers
-                   (contract_id, customer_id, customer_name, category, account_type, first_seen_fy, first_seen_month, created_at)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
-                (contract_id, cust_id, cust_name, category, acc_type, financial_year, month_name, now_str),
+                "SELECT id, filename FROM upload_batches WHERE financial_year = %s AND month_name = %s AND status = 'ACTIVE'",
+                (financial_year, month_name),
             )
-        else:
-            cur.execute(
-                """UPDATE customers
-                   SET customer_name = ?, category = ?, account_type = ?, customer_id = ?
-                   WHERE contract_id = ?""",
-                (cust_name, category, acc_type, cust_id, contract_id),
-            )
+            existing = cur.fetchone()
+            if existing:
+                raise HTTPException(
+                    status_code=409,
+                    detail=f"{month_name} ({financial_year}) is already uploaded (Batch #{existing['id']} - {existing['filename']}). Supervisor must delete it before re-uploading."
+                )
 
-        cur.execute(
-            """INSERT INTO monthly_records (
-                batch_id, financial_year, month_name, month_order,
-                customer_name, category, customer_id, contract_id, account_type, invoice_number,
-                articles, amount, base_tariff, cgst, sgst, igst,
-                disc_business_parcel, disc_sp_inland_doc, disc_sp_inland_parcel,
-                rev_24_sp_doc, rev_24_sp_parcel, rev_24_spp_parspl, rev_48_sp_doc,
-                rev_business_parcel, rev_fgn_air_parcel, rev_fgn_sp_doc, rev_fgn_sp_merch,
-                rev_parcel, rev_sp_inland_doc, rev_sp_inland_parcel
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-            (
-                batch_id, financial_year, month_name, m_order,
-                cust_name, category, cust_id, contract_id, acc_type, invoice_no,
-                articles, amount, base_tariff, vals["cgst"], vals["sgst"], vals["igst"],
-                vals["disc_business_parcel"], vals["disc_sp_inland_doc"], vals["disc_sp_inland_parcel"],
-                vals["rev_24_sp_doc"], vals["rev_24_sp_parcel"], vals["rev_24_spp_parspl"], vals["rev_48_sp_doc"],
-                vals["rev_business_parcel"], vals["rev_fgn_air_parcel"], vals["rev_fgn_sp_doc"], vals["rev_fgn_sp_merch"],
-                vals["rev_parcel"], vals["rev_sp_inland_doc"], vals["rev_sp_inland_parcel"],
-            ),
+            cur.execute(
+                """INSERT INTO upload_batches
+                   (financial_year, month_name, month_order, filename, uploaded_by, uploaded_at, status)
+                   VALUES (%s, %s, %s, %s, %s, %s, 'ACTIVE')
+                   RETURNING id""",
+                (financial_year, month_name, m_order, file.filename, user["username"], now_str),
+            )
+            batch_id = cur.fetchone()["id"]
+
+            row_count = 0
+            total_articles = 0
+            total_amount = 0.0
+            new_customers = 0
+
+            for r in range(4, ws.max_row + 1):
+                cust_name = to_clean_str(ws.cell(row=r, column=1).value)
+                category = to_clean_str(ws.cell(row=r, column=2).value)
+                cust_id = to_clean_str(ws.cell(row=r, column=3).value)
+                contract_id = to_clean_str(ws.cell(row=r, column=4).value)
+                acc_type = to_clean_str(ws.cell(row=r, column=5).value)
+                invoice_no = to_clean_str(ws.cell(row=r, column=6).value)
+
+                if not cust_name or not contract_id or not cust_id:
+                    continue
+
+                articles = to_int(ws.cell(row=r, column=7).value)
+                amount = to_float(ws.cell(row=r, column=8).value)
+                base_tariff = to_float(ws.cell(row=r, column=9).value)
+
+                if amount > 0 and base_tariff == 0:
+                    base_tariff = round(amount / 1.18, 2)
+
+                vals = {field: to_float(ws.cell(row=r, column=col_i).value) for field, col_i in gl_col_map.items()}
+
+                cur.execute("SELECT contract_id FROM customers WHERE contract_id = %s", (contract_id,))
+                exists_c = cur.fetchone()
+                if not exists_c:
+                    new_customers += 1
+                    cur.execute(
+                        """INSERT INTO customers
+                           (contract_id, customer_id, customer_name, category, account_type, first_seen_fy, first_seen_month, created_at)
+                           VALUES (%s, %s, %s, %s, %s, %s, %s, %s)""",
+                        (contract_id, cust_id, cust_name, category, acc_type, financial_year, month_name, now_str),
+                    )
+                else:
+                    cur.execute(
+                        """UPDATE customers
+                           SET customer_name = %s, category = %s, account_type = %s, customer_id = %s
+                           WHERE contract_id = %s""",
+                        (cust_name, category, acc_type, cust_id, contract_id),
+                    )
+
+                cur.execute(
+                    """INSERT INTO monthly_records (
+                        batch_id, financial_year, month_name, month_order,
+                        customer_name, category, customer_id, contract_id, account_type, invoice_number,
+                        articles, amount, base_tariff, cgst, sgst, igst,
+                        disc_business_parcel, disc_sp_inland_doc, disc_sp_inland_parcel,
+                        rev_24_sp_doc, rev_24_sp_parcel, rev_24_spp_parspl, rev_48_sp_doc,
+                        rev_business_parcel, rev_fgn_air_parcel, rev_fgn_sp_doc, rev_fgn_sp_merch,
+                        rev_parcel, rev_sp_inland_doc, rev_sp_inland_parcel
+                    ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)""",
+                    (
+                        batch_id, financial_year, month_name, m_order,
+                        cust_name, category, cust_id, contract_id, acc_type, invoice_no,
+                        articles, amount, base_tariff, vals["cgst"], vals["sgst"], vals["igst"],
+                        vals["disc_business_parcel"], vals["disc_sp_inland_doc"], vals["disc_sp_inland_parcel"],
+                        vals["rev_24_sp_doc"], vals["rev_24_sp_parcel"], vals["rev_24_spp_parspl"], vals["rev_48_sp_doc"],
+                        vals["rev_business_parcel"], vals["rev_fgn_air_parcel"], vals["rev_fgn_sp_doc"], vals["rev_fgn_sp_merch"],
+                        vals["rev_parcel"], vals["rev_sp_inland_doc"], vals["rev_sp_inland_parcel"],
+                    ),
+                )
+                row_count += 1
+                total_articles += articles
+                total_amount += amount
+
+            cur.execute(
+                "UPDATE upload_batches SET row_count = %s, total_articles = %s, total_amount = %s WHERE id = %s",
+                (row_count, total_articles, round(total_amount, 2), batch_id),
+            )
+        log_audit(
+            conn,
+            "EXCEL_UPLOAD",
+            user,
+            f"Uploaded {month_name} ({financial_year}) - {file.filename} | Rows: {row_count}, New Contracts: {new_customers}, Articles: {total_articles}, Revenue: {round(total_amount, 2)}",
         )
-        row_count += 1
-        total_articles += articles
-        total_amount += amount
+        conn.commit()
+    finally:
+        conn.close()
 
-    cur.execute(
-        "UPDATE upload_batches SET row_count = ?, total_articles = ?, total_amount = ? WHERE id = ?",
-        (row_count, total_articles, round(total_amount, 2), batch_id),
-    )
-    log_audit(
-        conn,
-        "EXCEL_UPLOAD",
-        user,
-        f"Uploaded {month_name} ({financial_year}) - {file.filename} | Rows: {row_count}, New Contracts: {new_customers}, Articles: {total_articles}, Revenue: {round(total_amount, 2)}",
-    )
-    conn.commit()
-    conn.close()
     return {
         "message": f"Successfully uploaded {month_name} ({financial_year})",
         "batch_id": batch_id,
@@ -456,28 +469,30 @@ def delete_batch(
     if not reason.strip():
         raise HTTPException(status_code=400, detail="Deletion reason is required")
     conn = get_db()
-    batch = conn.execute("SELECT * FROM upload_batches WHERE id = ?", (batch_id,)).fetchone()
-    if not batch:
-        conn.close()
-        raise HTTPException(status_code=404, detail="Batch not found")
-    if batch["status"] == "DELETED":
-        conn.close()
-        raise HTTPException(status_code=400, detail="Batch is already deleted")
+    try:
+        with conn.cursor() as cur:
+            cur.execute("SELECT * FROM upload_batches WHERE id = %s", (batch_id,))
+            batch = cur.fetchone()
+            if not batch:
+                raise HTTPException(status_code=404, detail="Batch not found")
+            if batch["status"] == "DELETED":
+                raise HTTPException(status_code=400, detail="Batch is already deleted")
 
-    now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-    conn.execute("DELETE FROM monthly_records WHERE batch_id = ?", (batch_id,))
-    conn.execute(
-        "UPDATE upload_batches SET status = 'DELETED', deleted_by = ?, deleted_at = ?, delete_reason = ? WHERE id = ?",
-        (user["username"], now_str, reason.strip(), batch_id),
-    )
-    log_audit(
-        conn,
-        "BATCH_DELETE",
-        user,
-        f"Deleted Batch #{batch_id} ({batch['month_name']} {batch['financial_year']} - {batch['filename']}). Reason: {reason.strip()}",
-    )
-    conn.commit()
-    conn.close()
+            now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+            cur.execute("DELETE FROM monthly_records WHERE batch_id = %s", (batch_id,))
+            cur.execute(
+                "UPDATE upload_batches SET status = 'DELETED', deleted_by = %s, deleted_at = %s, delete_reason = %s WHERE id = %s",
+                (user["username"], now_str, reason.strip(), batch_id),
+            )
+        log_audit(
+            conn,
+            "BATCH_DELETE",
+            user,
+            f"Deleted Batch #{batch_id} ({batch['month_name']} {batch['financial_year']} - {batch['filename']}). Reason: {reason.strip()}",
+        )
+        conn.commit()
+    finally:
+        conn.close()
     return {"message": f"Batch #{batch_id} deleted. You can now re-upload {batch['month_name']} ({batch['financial_year']})."}
 
 
@@ -486,15 +501,19 @@ def delete_batch(
 @app.get("/api/customers")
 def list_customers(account_type: Optional[str] = None, user: dict = Depends(get_current_user)):
     conn = get_db()
-    sql = "SELECT * FROM customers"
-    params = []
-    if account_type:
-        sql += " WHERE account_type = ?"
-        params.append(account_type)
-    sql += " ORDER BY customer_name ASC, category ASC"
-    rows = conn.execute(sql, params).fetchall()
-    conn.close()
-    return [dict(r) for r in rows]
+    try:
+        sql = "SELECT * FROM customers"
+        params = []
+        if account_type:
+            sql += " WHERE account_type = %s"
+            params.append(account_type)
+        sql += " ORDER BY customer_name ASC, category ASC"
+        with conn.cursor() as cur:
+            cur.execute(sql, params)
+            rows = cur.fetchall()
+        return [dict(r) for r in rows]
+    finally:
+        conn.close()
 
 
 @app.get("/api/payments")
@@ -504,18 +523,22 @@ def list_payments(
     user: dict = Depends(get_current_user),
 ):
     conn = get_db()
-    sql = "SELECT * FROM bnpl_payments WHERE is_deleted = 0"
-    params = []
-    if financial_year:
-        sql += " AND financial_year = ?"
-        params.append(financial_year)
-    if contract_id:
-        sql += " AND contract_id = ?"
-        params.append(contract_id)
-    sql += " ORDER BY payment_date DESC, id DESC"
-    rows = conn.execute(sql, params).fetchall()
-    conn.close()
-    return [dict(r) for r in rows]
+    try:
+        sql = "SELECT * FROM bnpl_payments WHERE is_deleted = 0"
+        params = []
+        if financial_year:
+            sql += " AND financial_year = %s"
+            params.append(financial_year)
+        if contract_id:
+            sql += " AND contract_id = %s"
+            params.append(contract_id)
+        sql += " ORDER BY payment_date DESC, id DESC"
+        with conn.cursor() as cur:
+            cur.execute(sql, params)
+            rows = cur.fetchall()
+        return [dict(r) for r in rows]
+    finally:
+        conn.close()
 
 
 @app.post("/api/payments")
@@ -533,31 +556,34 @@ def add_payment(
     if amount <= 0:
         raise HTTPException(status_code=400, detail="Payment amount must be greater than 0")
     conn = get_db()
-    cust = conn.execute("SELECT * FROM customers WHERE contract_id = ?", (contract_id,)).fetchone()
-    if not cust:
-        conn.close()
-        raise HTTPException(status_code=404, detail="Contract ID not found")
+    try:
+        with conn.cursor() as cur:
+            cur.execute("SELECT * FROM customers WHERE contract_id = %s", (contract_id,))
+            cust = cur.fetchone()
+            if not cust:
+                raise HTTPException(status_code=404, detail="Contract ID not found")
 
-    now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-    conn.execute(
-        """INSERT INTO bnpl_payments
-           (financial_year, customer_id, contract_id, customer_name, invoice_number,
-            payment_date, amount, payment_mode, reference_no, remarks, entered_by, created_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-        (
-            financial_year, cust["customer_id"], contract_id, cust["customer_name"],
-            invoice_number.strip(), payment_date, round(amount, 2), payment_mode,
-            reference_no.strip(), remarks.strip(), user["username"], now_str,
-        ),
-    )
-    log_audit(
-        conn,
-        "BNPL_PAYMENT",
-        user,
-        f"Payment Rs. {round(amount, 2)} for {cust['customer_name']} ({contract_id}) | FY {financial_year} | Mode: {payment_mode} | Ref: {reference_no}",
-    )
-    conn.commit()
-    conn.close()
+            now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+            cur.execute(
+                """INSERT INTO bnpl_payments
+                   (financial_year, customer_id, contract_id, customer_name, invoice_number,
+                    payment_date, amount, payment_mode, reference_no, remarks, entered_by, created_at)
+                   VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)""",
+                (
+                    financial_year, cust["customer_id"], contract_id, cust["customer_name"],
+                    invoice_number.strip(), payment_date, round(amount, 2), payment_mode,
+                    reference_no.strip(), remarks.strip(), user["username"], now_str,
+                ),
+            )
+        log_audit(
+            conn,
+            "BNPL_PAYMENT",
+            user,
+            f"Payment Rs. {round(amount, 2)} for {cust['customer_name']} ({contract_id}) | FY {financial_year} | Mode: {payment_mode} | Ref: {reference_no}",
+        )
+        conn.commit()
+    finally:
+        conn.close()
     return {"message": "Payment recorded successfully"}
 
 
@@ -570,23 +596,26 @@ def delete_payment(
     if not reason.strip():
         raise HTTPException(status_code=400, detail="Reason is required")
     conn = get_db()
-    p = conn.execute("SELECT * FROM bnpl_payments WHERE id = ? AND is_deleted = 0", (payment_id,)).fetchone()
-    if not p:
+    try:
+        with conn.cursor() as cur:
+            cur.execute("SELECT * FROM bnpl_payments WHERE id = %s AND is_deleted = 0", (payment_id,))
+            p = cur.fetchone()
+            if not p:
+                raise HTTPException(status_code=404, detail="Payment record not found")
+            now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+            cur.execute(
+                "UPDATE bnpl_payments SET is_deleted = 1, deleted_by = %s, deleted_at = %s, delete_reason = %s WHERE id = %s",
+                (user["username"], now_str, reason.strip(), payment_id),
+            )
+        log_audit(
+            conn,
+            "PAYMENT_DELETE",
+            user,
+            f"Deleted Payment #{payment_id} (Rs. {p['amount']} for {p['customer_name']} - {p['contract_id']}). Reason: {reason.strip()}",
+        )
+        conn.commit()
+    finally:
         conn.close()
-        raise HTTPException(status_code=404, detail="Payment record not found")
-    now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-    conn.execute(
-        "UPDATE bnpl_payments SET is_deleted = 1, deleted_by = ?, deleted_at = ?, delete_reason = ? WHERE id = ?",
-        (user["username"], now_str, reason.strip(), payment_id),
-    )
-    log_audit(
-        conn,
-        "PAYMENT_DELETE",
-        user,
-        f"Deleted Payment #{payment_id} (Rs. {p['amount']} for {p['customer_name']} - {p['contract_id']}). Reason: {reason.strip()}",
-    )
-    conn.commit()
-    conn.close()
     return {"message": "Payment entry deleted"}
 
 
@@ -605,13 +634,13 @@ def compute_dues_data(
     pay_date_filter = ""
     pay_params = [financial_year]
     if up_to_payment_date:
-        pay_date_filter = " AND payment_date <= ?"
+        pay_date_filter = " AND payment_date <= %s"
         pay_params.append(up_to_payment_date)
 
     type_filter = ""
     bill_params = [financial_year, max_order]
     if account_type and account_type != "ALL":
-        type_filter = " AND c.account_type = ?"
+        type_filter = " AND c.account_type = %s"
         bill_params.append(account_type)
 
     if group_by == "customer":
@@ -619,24 +648,24 @@ def compute_dues_data(
         SELECT
             c.customer_id,
             MAX(c.customer_name) AS customer_name,
-            GROUP_CONCAT(DISTINCT c.contract_id) AS contract_id,
-            GROUP_CONCAT(DISTINCT c.category) AS category,
-            GROUP_CONCAT(DISTINCT c.account_type) AS account_type,
-            COALESCE(b.total_articles, 0) AS total_articles,
-            COALESCE(b.total_billed, 0) AS total_billed,
-            COALESCE(p.total_paid, 0) AS total_paid,
-            ROUND(COALESCE(b.total_billed, 0) - COALESCE(p.total_paid, 0), 2) AS dues
+            STRING_AGG(DISTINCT c.contract_id, ',') AS contract_id,
+            STRING_AGG(DISTINCT c.category, ',') AS category,
+            STRING_AGG(DISTINCT c.account_type, ',') AS account_type,
+            COALESCE(MAX(b.total_articles), 0) AS total_articles,
+            COALESCE(MAX(b.total_billed), 0) AS total_billed,
+            COALESCE(MAX(p.total_paid), 0) AS total_paid,
+            ROUND((COALESCE(MAX(b.total_billed), 0) - COALESCE(MAX(p.total_paid), 0))::NUMERIC, 2)::DOUBLE PRECISION AS dues
         FROM customers c
         LEFT JOIN (
             SELECT customer_id, SUM(articles) AS total_articles, SUM(amount) AS total_billed
             FROM monthly_records
-            WHERE financial_year = ? AND month_order <= ?
+            WHERE financial_year = %s AND month_order <= %s
             GROUP BY customer_id
         ) b ON c.customer_id = b.customer_id
         LEFT JOIN (
             SELECT customer_id, SUM(amount) AS total_paid
             FROM bnpl_payments
-            WHERE is_deleted = 0 AND financial_year = ? {pay_date_filter}
+            WHERE is_deleted = 0 AND financial_year = %s {pay_date_filter}
             GROUP BY customer_id
         ) p ON c.customer_id = p.customer_id
         WHERE 1=1 {type_filter}
@@ -655,18 +684,18 @@ def compute_dues_data(
             COALESCE(b.total_articles, 0) AS total_articles,
             COALESCE(b.total_billed, 0) AS total_billed,
             COALESCE(p.total_paid, 0) AS total_paid,
-            ROUND(COALESCE(b.total_billed, 0) - COALESCE(p.total_paid, 0), 2) AS dues
+            ROUND((COALESCE(b.total_billed, 0) - COALESCE(p.total_paid, 0))::NUMERIC, 2)::DOUBLE PRECISION AS dues
         FROM customers c
         LEFT JOIN (
             SELECT contract_id, SUM(articles) AS total_articles, SUM(amount) AS total_billed
             FROM monthly_records
-            WHERE financial_year = ? AND month_order <= ?
+            WHERE financial_year = %s AND month_order <= %s
             GROUP BY contract_id
         ) b ON c.contract_id = b.contract_id
         LEFT JOIN (
             SELECT contract_id, SUM(amount) AS total_paid
             FROM bnpl_payments
-            WHERE is_deleted = 0 AND financial_year = ? {pay_date_filter}
+            WHERE is_deleted = 0 AND financial_year = %s {pay_date_filter}
             GROUP BY contract_id
         ) p ON c.contract_id = p.contract_id
         WHERE 1=1 {type_filter}
@@ -674,7 +703,9 @@ def compute_dues_data(
         """
         params = bill_params[:2] + pay_params + bill_params[2:]
 
-    rows = [dict(r) for r in conn.execute(sql, params).fetchall()]
+    with conn.cursor() as cur:
+        cur.execute(sql, params)
+        rows = [dict(r) for r in cur.fetchall()]
     if only_dues:
         rows = [r for r in rows if abs(r["dues"]) > 0.01]
     return rows
@@ -691,8 +722,10 @@ def get_dues_report(
     user: dict = Depends(get_current_user),
 ):
     conn = get_db()
-    rows = compute_dues_data(conn, financial_year, up_to_month, up_to_payment_date, account_type, group_by, only_dues)
-    conn.close()
+    try:
+        rows = compute_dues_data(conn, financial_year, up_to_month, up_to_payment_date, account_type, group_by, only_dues)
+    finally:
+        conn.close()
     summary = {
         "total_billed": round(sum(r["total_billed"] for r in rows), 2),
         "total_paid": round(sum(r["total_paid"] for r in rows), 2),
@@ -713,8 +746,10 @@ def export_dues_report(
     user: dict = Depends(get_current_user),
 ):
     conn = get_db()
-    rows = compute_dues_data(conn, financial_year, up_to_month, up_to_payment_date, account_type, group_by, only_dues)
-    conn.close()
+    try:
+        rows = compute_dues_data(conn, financial_year, up_to_month, up_to_payment_date, account_type, group_by, only_dues)
+    finally:
+        conn.close()
 
     wb = Workbook()
     ws = wb.active
@@ -750,23 +785,23 @@ def compute_custom_report(
     mail_type: Optional[str] = None,
     group_by: str = "customer",
 ):
-    where = ["financial_year = ?"]
+    where = ["financial_year = %s"]
     params = [financial_year]
 
     if months:
         m_list = [m.strip() for m in months.split(",") if m.strip()]
         if m_list:
-            placeholders = ",".join("?" * len(m_list))
+            placeholders = ",".join(["%s"] * len(m_list))
             where.append(f"month_name IN ({placeholders})")
             params.extend(m_list)
     if category and category != "ALL":
-        where.append("category = ?")
+        where.append("category = %s")
         params.append(category)
     if account_type and account_type != "ALL":
-        where.append("account_type = ?")
+        where.append("account_type = %s")
         params.append(account_type)
     if customer_query:
-        where.append("(customer_name LIKE ? OR customer_id LIKE ? OR contract_id LIKE ?)")
+        where.append("(customer_name ILIKE %s OR customer_id ILIKE %s OR contract_id ILIKE %s)")
         q = f"%{customer_query.strip()}%"
         params.extend([q, q, q])
     if mail_type and mail_type in MAIL_TYPE_LABELS:
@@ -775,7 +810,6 @@ def compute_custom_report(
     where_sql = " AND ".join(where)
 
     if group_by == "mail_type":
-        # Unpivot mail types
         select_parts = []
         for col, label in MAIL_TYPE_LABELS.items():
             if mail_type and mail_type != "ALL" and col != mail_type:
@@ -783,10 +817,12 @@ def compute_custom_report(
             select_parts.append(
                 f"SELECT '{label}' AS group_label, '{col}' AS group_key, "
                 f"SUM(CASE WHEN {col} > 0 THEN articles ELSE 0 END) AS row_articles_hint, "
-                f"ROUND(SUM({col}), 2) AS revenue FROM monthly_records WHERE {where_sql}"
+                f"ROUND(SUM({col})::NUMERIC, 2)::DOUBLE PRECISION AS revenue FROM monthly_records WHERE {where_sql}"
             )
         sql = " UNION ALL ".join(select_parts)
-        rows = [dict(r) for r in conn.execute(sql, params * len(select_parts)).fetchall()]
+        with conn.cursor() as cur:
+            cur.execute(sql, params * len(select_parts))
+            rows = [dict(r) for r in cur.fetchall()]
         rows.sort(key=lambda x: x["revenue"] or 0, reverse=True)
         return rows
 
@@ -799,24 +835,26 @@ def compute_custom_report(
     }
     g_col, g_label = group_map.get(group_by, group_map["customer"])
 
-    mail_sums = ", ".join([f"ROUND(SUM({c}), 2) AS {c}" for c in MAIL_TYPE_LABELS.keys()])
+    mail_sums = ", ".join([f"ROUND(SUM({c})::NUMERIC, 2)::DOUBLE PRECISION AS {c}" for c in MAIL_TYPE_LABELS.keys()])
     sql = f"""
     SELECT
         {g_col} AS group_key,
         {g_label} AS group_label,
         COUNT(*) AS invoice_count,
         SUM(articles) AS articles,
-        ROUND(SUM(amount), 2) AS total_amount,
-        ROUND(SUM(base_tariff), 2) AS base_tariff,
-        ROUND(SUM(cgst + sgst + igst), 2) AS total_gst,
-        ROUND(SUM(disc_business_parcel + disc_sp_inland_doc + disc_sp_inland_parcel), 2) AS total_discount,
+        ROUND(SUM(amount)::NUMERIC, 2)::DOUBLE PRECISION AS total_amount,
+        ROUND(SUM(base_tariff)::NUMERIC, 2)::DOUBLE PRECISION AS base_tariff,
+        ROUND(SUM(cgst + sgst + igst)::NUMERIC, 2)::DOUBLE PRECISION AS total_gst,
+        ROUND(SUM(disc_business_parcel + disc_sp_inland_doc + disc_sp_inland_parcel)::NUMERIC, 2)::DOUBLE PRECISION AS total_discount,
         {mail_sums}
     FROM monthly_records
     WHERE {where_sql}
     GROUP BY {g_col}
     ORDER BY {"month_order ASC" if group_by == "month" else "total_amount DESC"}
     """
-    return [dict(r) for r in conn.execute(sql, params).fetchall()]
+    with conn.cursor() as cur:
+        cur.execute(sql, params)
+        return [dict(r) for r in cur.fetchall()]
 
 
 @app.get("/api/reports/custom")
@@ -831,8 +869,10 @@ def get_custom_report(
     user: dict = Depends(get_current_user),
 ):
     conn = get_db()
-    rows = compute_custom_report(conn, financial_year, months, category, account_type, customer_query, mail_type, group_by)
-    conn.close()
+    try:
+        rows = compute_custom_report(conn, financial_year, months, category, account_type, customer_query, mail_type, group_by)
+    finally:
+        conn.close()
     return {"group_by": group_by, "mail_type_labels": MAIL_TYPE_LABELS, "rows": rows}
 
 
@@ -848,8 +888,10 @@ def export_custom_report(
     user: dict = Depends(get_current_user),
 ):
     conn = get_db()
-    rows = compute_custom_report(conn, financial_year, months, category, account_type, customer_query, mail_type, group_by)
-    conn.close()
+    try:
+        rows = compute_custom_report(conn, financial_year, months, category, account_type, customer_query, mail_type, group_by)
+    finally:
+        conn.close()
 
     wb = Workbook()
     ws = wb.active
@@ -884,37 +926,53 @@ def export_custom_report(
 @app.get("/api/audit-logs")
 def get_audit_logs(user: dict = Depends(require_supervisor)):
     conn = get_db()
-    rows = conn.execute("SELECT * FROM audit_logs ORDER BY id DESC LIMIT 200").fetchall()
-    conn.close()
-    return [dict(r) for r in rows]
+    try:
+        with conn.cursor() as cur:
+            cur.execute("SELECT * FROM audit_logs ORDER BY id DESC LIMIT 200")
+            rows = cur.fetchall()
+        return [dict(r) for r in rows]
+    finally:
+        conn.close()
 
 
 @app.get("/api/dashboard")
 def get_dashboard(financial_year: str, user: dict = Depends(get_current_user)):
     conn = get_db()
-    totals = conn.execute(
-        """SELECT
-            COUNT(DISTINCT contract_id) AS active_contracts,
-            COALESCE(SUM(articles), 0) AS total_articles,
-            ROUND(COALESCE(SUM(amount), 0), 2) AS total_revenue
-           FROM monthly_records WHERE financial_year = ?""",
-        (financial_year,),
-    ).fetchone()
-    bnpl_billed = conn.execute(
-        "SELECT ROUND(COALESCE(SUM(amount), 0), 2) FROM monthly_records WHERE financial_year = ? AND account_type = 'BNPL'",
-        (financial_year,),
-    ).fetchone()[0]
-    bnpl_paid = conn.execute(
-        "SELECT ROUND(COALESCE(SUM(amount), 0), 2) FROM bnpl_payments WHERE financial_year = ? AND is_deleted = 0",
-        (financial_year,),
-    ).fetchone()[0]
-    monthly = conn.execute(
-        """SELECT month_name, SUM(articles) AS articles, ROUND(SUM(amount), 2) AS revenue
-           FROM monthly_records WHERE financial_year = ?
-           GROUP BY month_order ORDER BY month_order ASC""",
-        (financial_year,),
-    ).fetchall()
-    conn.close()
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                """SELECT
+                    COUNT(DISTINCT contract_id) AS active_contracts,
+                    COALESCE(SUM(articles), 0) AS total_articles,
+                    ROUND(COALESCE(SUM(amount), 0)::NUMERIC, 2)::DOUBLE PRECISION AS total_revenue
+                   FROM monthly_records WHERE financial_year = %s""",
+                (financial_year,),
+            )
+            totals = cur.fetchone()
+
+            cur.execute(
+                "SELECT ROUND(COALESCE(SUM(amount), 0)::NUMERIC, 2)::DOUBLE PRECISION AS total FROM monthly_records WHERE financial_year = %s AND account_type = 'BNPL'",
+                (financial_year,),
+            )
+            bnpl_billed = cur.fetchone()["total"]
+
+            cur.execute(
+                "SELECT ROUND(COALESCE(SUM(amount), 0)::NUMERIC, 2)::DOUBLE PRECISION AS total FROM bnpl_payments WHERE financial_year = %s AND is_deleted = 0",
+                (financial_year,),
+            )
+            bnpl_paid = cur.fetchone()["total"]
+
+            cur.execute(
+                """SELECT MAX(month_name) AS month_name, SUM(articles) AS articles,
+                          ROUND(SUM(amount)::NUMERIC, 2)::DOUBLE PRECISION AS revenue
+                   FROM monthly_records WHERE financial_year = %s
+                   GROUP BY month_order ORDER BY month_order ASC""",
+                (financial_year,),
+            )
+            monthly = cur.fetchall()
+    finally:
+        conn.close()
+
     return {
         "active_contracts": totals["active_contracts"],
         "total_articles": totals["total_articles"],
