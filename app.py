@@ -268,16 +268,16 @@ def init_db():
             CREATE INDEX IF NOT EXISTS idx_audit_office ON audit_logs(office_id);
             """)
 
-            # Ensure default office (MBC CC Block) exists
-            cur.execute(
-                """INSERT INTO offices (office_id, office_name, is_active, created_at)
-                   VALUES (%s, %s, 1, %s)
-                   ON CONFLICT (office_id) DO NOTHING""",
-                (DEFAULT_OFFICE_ID, DEFAULT_OFFICE_NAME, now_str),
-            )
+            # Seed default office only if offices table is empty (prevents re-creating if Office Code is later edited)
+            cur.execute("SELECT COUNT(*) AS cnt FROM offices")
+            if cur.fetchone()["cnt"] == 0:
+                cur.execute(
+                    "INSERT INTO offices (office_id, office_name, is_active, created_at) VALUES (%s, %s, 1, %s)",
+                    (DEFAULT_OFFICE_ID, DEFAULT_OFFICE_NAME, now_str),
+                )
 
-            # Seed MBC CC Block default users if that office has no users yet
-            cur.execute("SELECT COUNT(*) AS cnt FROM users WHERE office_id = %s", (DEFAULT_OFFICE_ID,))
+            # Seed default office users only if no office users exist yet
+            cur.execute("SELECT COUNT(*) AS cnt FROM users WHERE role <> 'superadmin'")
             if cur.fetchone()["cnt"] == 0:
                 cur.execute(
                     "INSERT INTO users (username, password_hash, role, full_name, office_id, is_active) VALUES (%s, %s, %s, %s, %s, 1)",
@@ -516,6 +516,60 @@ def admin_create_office(
     return {"message": f"Office '{name}' ({oid}) created successfully.", "office_id": oid}
 
 
+@app.post("/api/admin/offices/{old_office_id}/update")
+def admin_update_office(
+    old_office_id: str,
+    office_name: str = Form(...),
+    office_code: str = Form(...),
+    user: dict = Depends(require_superadmin),
+):
+    new_name = office_name.strip()
+    if len(new_name) < 2:
+        raise HTTPException(status_code=400, detail="Office name must be at least 2 characters")
+    new_oid = normalize_office_id(office_code)
+    if not new_oid or new_oid == "SYSTEM":
+        raise HTTPException(status_code=400, detail="Invalid Office Code")
+
+    conn = get_db()
+    try:
+        with conn.cursor() as cur:
+            cur.execute("SELECT * FROM offices WHERE office_id = %s", (old_office_id,))
+            existing = cur.fetchone()
+            if not existing:
+                raise HTTPException(status_code=404, detail="Office not found")
+
+            if new_oid != old_office_id:
+                cur.execute("SELECT office_id FROM offices WHERE office_id = %s", (new_oid,))
+                if cur.fetchone():
+                    raise HTTPException(status_code=409, detail=f"Office Code '{new_oid}' already exists")
+
+                cur.execute("UPDATE offices SET office_id = %s, office_name = %s WHERE office_id = %s", (new_oid, new_name, old_office_id))
+                cur.execute("UPDATE users SET office_id = %s WHERE office_id = %s", (new_oid, old_office_id))
+                cur.execute("UPDATE customers SET office_id = %s WHERE office_id = %s", (new_oid, old_office_id))
+                cur.execute("UPDATE upload_batches SET office_id = %s WHERE office_id = %s", (new_oid, old_office_id))
+                cur.execute("UPDATE monthly_records SET office_id = %s WHERE office_id = %s", (new_oid, old_office_id))
+                cur.execute("UPDATE bnpl_payments SET office_id = %s WHERE office_id = %s", (new_oid, old_office_id))
+                cur.execute("UPDATE audit_logs SET office_id = %s WHERE office_id = %s", (new_oid, old_office_id))
+            else:
+                cur.execute("UPDATE offices SET office_name = %s WHERE office_id = %s", (new_name, old_office_id))
+
+        log_audit(
+            conn,
+            "OFFICE_UPDATE",
+            user,
+            f"Updated office '{existing['office_name']}' ({old_office_id}) -> '{new_name}' ({new_oid})",
+            office_id="SYSTEM",
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+    msg = f"Office updated to '{new_name}' ({new_oid})."
+    if new_oid != old_office_id:
+        msg += " Note: Logged-in users of this office should logout and login again."
+    return {"message": msg}
+
+
 @app.post("/api/admin/offices/{office_id}/toggle")
 def admin_toggle_office(office_id: str, user: dict = Depends(require_superadmin)):
     conn = get_db()
@@ -631,6 +685,29 @@ def admin_toggle_user(user_id: int, user: dict = Depends(require_superadmin)):
     finally:
         conn.close()
     return {"message": f"User '{target['username']}' {'activated' if new_state else 'deactivated'}."}
+
+
+@app.post("/api/admin/users/{user_id}/delete")
+def admin_delete_user(user_id: int, user: dict = Depends(require_superadmin)):
+    conn = get_db()
+    try:
+        with conn.cursor() as cur:
+            cur.execute("SELECT username, role, office_id FROM users WHERE id = %s AND role <> 'superadmin'", (user_id,))
+            target = cur.fetchone()
+            if not target:
+                raise HTTPException(status_code=404, detail="Office user not found")
+            cur.execute("DELETE FROM users WHERE id = %s AND role <> 'superadmin'", (user_id,))
+        log_audit(
+            conn,
+            "USER_DELETE",
+            user,
+            f"Deleted user '{target['username']}' ({target['role']}) from office {target['office_id']}",
+            office_id="SYSTEM",
+        )
+        conn.commit()
+    finally:
+        conn.close()
+    return {"message": f"User '{target['username']}' deleted successfully."}
 
 
 # ---------------- UPLOAD, ENTRIES & SUPERVISOR DELETE (OFFICE ISOLATED) ----------------
@@ -1701,3 +1778,4 @@ def serve_home():
 
 if os.path.isdir("static"):
     app.mount("/static", StaticFiles(directory="static"), name="static")
+
