@@ -35,6 +35,20 @@ FY_MONTHS = [
     "October", "November", "December", "January", "February", "March"
 ]
 MONTH_ORDER = {m: i + 1 for i, m in enumerate(FY_MONTHS)}
+MONTH_ABBR = {
+    "jan": "January", "january": "January",
+    "feb": "February", "february": "February",
+    "mar": "March", "march": "March",
+    "apr": "April", "april": "April",
+    "may": "May",
+    "jun": "June", "june": "June",
+    "jul": "July", "july": "July",
+    "aug": "August", "august": "August",
+    "sep": "September", "sept": "September", "september": "September",
+    "oct": "October", "october": "October",
+    "nov": "November", "november": "November",
+    "dec": "December", "december": "December",
+}
 
 VALID_PAYMENT_MODES = {
     "neft": "NEFT/RTGS",
@@ -49,7 +63,6 @@ VALID_PAYMENT_MODES = {
     "adjustment": "Adjustment",
 }
 
-# GL Code in Row 3 -> DB Column mapping
 GL_TO_DB = {
     "1201015700": "rev_24_sp_doc",
     "1201016000": "rev_24_sp_parcel",
@@ -434,43 +447,71 @@ def month_year_to_fy(month_name: str, year: int) -> str:
     return f"{year}-{str(year + 1)[-2:]}"
 
 
+def extract_page_texts(page) -> tuple[str, str]:
+    plain = page.extract_text() or ""
+    try:
+        layout_raw = page.extract_text(extraction_mode="layout") or ""
+        layout = "\n".join(re.sub(r"[ \t]+", " ", ln).strip() for ln in layout_raw.splitlines() if ln.strip())
+    except Exception:
+        layout = plain
+    return plain, layout
+
+
+def search_both(pattern: str, text_a: str, text_b: str):
+    m = re.search(pattern, text_a, re.IGNORECASE)
+    return m if m else re.search(pattern, text_b, re.IGNORECASE)
+
+
 def parse_bpc_bill_pdf(pdf_bytes: bytes) -> dict:
     reader = PdfReader(io.BytesIO(pdf_bytes))
     if not reader.pages:
         raise ValueError("Empty PDF file")
 
-    page_texts = [(p.extract_text() or "") for p in reader.pages]
-    p1 = page_texts[0]
-    full_text = "\n".join(page_texts)
+    plain_pages = []
+    layout_pages = []
+    for p in reader.pages:
+        pl, ly = extract_page_texts(p)
+        plain_pages.append(pl)
+        layout_pages.append(ly)
 
-    # 1. Header fields
-    cust_m = re.search(r"Customer:\s*(\d+)\s*-\s*([^\n]+)", p1, re.IGNORECASE)
+    p1_plain = plain_pages[0]
+    p1_layout = layout_pages[0]
+    full_plain = "\n".join(plain_pages)
+    full_layout = "\n".join(layout_pages)
+
+    if not full_plain.strip() and not full_layout.strip():
+        raise ValueError("No readable text found in PDF (scanned image PDF is not supported)")
+
+    # 1. Header fields (strip trailing right-column text if layout line merges columns)
+    cust_m = search_both(r"Customer\s*:\s*(\d+)\s*-\s*([^\n]+)", p1_plain, p1_layout)
     if not cust_m:
-        cust_m = re.search(r"Customer:\s*(\d+)\s*-\s*([^\n]+)", full_text, re.IGNORECASE)
+        cust_m = search_both(r"Customer\s*:\s*(\d+)\s*-\s*([^\n]+)", full_plain, full_layout)
     if not cust_m:
         raise ValueError("Customer ID / Name not found in PDF")
     customer_id = cust_m.group(1).strip()
-    customer_name = re.sub(r"\s+", " ", cust_m.group(2)).strip()
+    customer_name = re.split(r"\bBilling\s+Office\b", cust_m.group(2), flags=re.IGNORECASE)[0]
+    customer_name = re.sub(r"\s+", " ", customer_name).strip()
 
-    cont_m = re.search(r"Contract\s*Id:\s*([A-Za-z0-9_-]+)", p1, re.IGNORECASE)
+    cont_m = search_both(r"Contract\s*Id\s*:\s*([A-Za-z0-9_-]+)", p1_plain, p1_layout)
     if not cont_m:
         raise ValueError("Contract Id not found in PDF")
     contract_id = cont_m.group(1).strip()
 
-    inv_m = re.search(r"Invoice\s*Number:\s*([A-Za-z0-9_/-]+)", p1, re.IGNORECASE)
+    inv_m = search_both(r"Invoice\s*Number\s*:\s*([A-Za-z0-9_/-]+)", p1_plain, p1_layout)
     invoice_number = inv_m.group(1).strip() if inv_m else ""
 
-    mon_m = re.search(r"Month:\s*([A-Za-z]+)\s+(\d{4})", p1, re.IGNORECASE)
+    mon_m = search_both(r"Month\s*:\s*([A-Za-z]+)[\s-]+(\d{4})", p1_plain, p1_layout)
     if not mon_m:
         raise ValueError("Billing Month & Year not found in PDF")
-    month_name = mon_m.group(1).strip().capitalize()
-    if month_name not in MONTH_ORDER:
-        raise ValueError(f"Unrecognized month '{month_name}' in PDF")
+    raw_mon = mon_m.group(1).strip().lower()
+    month_name = MONTH_ABBR.get(raw_mon)
+    if not month_name:
+        raise ValueError(f"Unrecognized month '{mon_m.group(1)}' in PDF")
     bill_year = int(mon_m.group(2))
     financial_year = month_year_to_fy(month_name, bill_year)
 
     # 2. Category & Account Type
-    head_txt = p1[:600].upper()
+    head_txt = (p1_plain[:700] + " " + p1_layout[:700]).upper()
     if "INDIAPOST PARCEL" in head_txt or "BUSINESS PARCEL" in head_txt:
         category = "BP"
     elif "SPEED POST" in head_txt or "SPEEDPOST" in head_txt:
@@ -479,28 +520,41 @@ def parse_bpc_bill_pdf(pdf_bytes: bytes) -> dict:
         category = "R"
     account_type = "BNPL" if "BNPL" in head_txt else "Advance"
 
-    # 3. Page 1 Summary Numbers (Label-based so works for both SP and BP!)
-    disc_m = re.search(r"Total\s+Discount\s+applicable\s+([\d,]+\.\d{2})", p1, re.IGNORECASE)
+    # 3. Page 1 Summary Numbers (search layout first for aligned table rows, then plain)
+    num_pat = r"[:\-]?\s*(?:Rs\.?|INR|₹)?\s*([\d,]+(?:\.\d{1,2})?)"
+
+    disc_m = search_both(rf"Total\s+Discount\s+applicable\s*{num_pat}", p1_layout, p1_plain)
     total_discount_pdf = to_float(disc_m.group(1)) if disc_m else 0.0
 
-    net_chg_m = re.search(r"Net\s+.+?\s+charges\s+([\d,]+\.\d{2})", p1, re.IGNORECASE)
+    net_chg_m = search_both(rf"Net\s+.+?\s+charges\s*{num_pat}", p1_layout, p1_plain)
     base_tariff = to_float(net_chg_m.group(1)) if net_chg_m else 0.0
 
-    cgst_m = re.search(r"CGST[^\n]*?Tax\s+applicable\s+([\d,]+\.\d{2})", p1, re.IGNORECASE)
-    sgst_m = re.search(r"SGST[^\n]*?Tax\s+applicable\s+([\d,]+\.\d{2})", p1, re.IGNORECASE)
-    igst_m = re.search(r"IGST[^\n]*?Tax\s+applicable\s+([\d,]+\.\d{2})", p1, re.IGNORECASE)
+    cgst_m = search_both(rf"CGST[^\n]*?Tax\s+applicable\s*{num_pat}", p1_layout, p1_plain)
+    sgst_m = search_both(rf"SGST[^\n]*?Tax\s+applicable\s*{num_pat}", p1_layout, p1_plain)
+    igst_m = search_both(rf"IGST[^\n]*?Tax\s+applicable\s*{num_pat}", p1_layout, p1_plain)
     cgst = to_float(cgst_m.group(1)) if cgst_m else 0.0
     sgst = to_float(sgst_m.group(1)) if sgst_m else 0.0
     igst = to_float(igst_m.group(1)) if igst_m else 0.0
 
-    payable_m = re.search(r"Net\s+payable\s+amount\s+([\d,]+\.\d{2})", p1, re.IGNORECASE)
-    if not payable_m:
+    payable_m = (
+        search_both(rf"Net\s+payable\s+amount\s*{num_pat}", p1_layout, p1_plain)
+        or search_both(rf"Total\s+payable\s+amount\s*{num_pat}", p1_layout, p1_plain)
+        or search_both(rf"Net\s+payable\s+amount\s*{num_pat}", full_layout, full_plain)
+    )
+    if payable_m:
+        net_payable = to_float(payable_m.group(1))
+    elif base_tariff > 0:
+        net_payable = round(base_tariff + cgst + sgst + igst, 2)
+    else:
         raise ValueError("Net payable amount not found on Page 1")
-    net_payable = to_float(payable_m.group(1))
 
     # Articles from Page 1 (1) + (2)
     articles_p1 = 0
-    art_m = re.search(r"\(1\)\s*\(2\)\s*\(3\)\s*\(4\)\s*\n\s*(\d+)\s+(\d+)\s+[\d,]+\.\d{2}\s+[\d,]+\.\d{2}", p1)
+    art_m = search_both(
+        r"\(1\)\s*\(2\)\s*\(3\)\s*\(4\)[\s\S]{0,60}?(\d+)\s+(\d+)\s+[\d,]+\.\d{2}\s+[\d,]+\.\d{2}",
+        p1_layout,
+        p1_plain,
+    )
     if art_m:
         articles_p1 = int(art_m.group(1)) + int(art_m.group(2))
 
@@ -511,7 +565,8 @@ def parse_bpc_bill_pdf(pdf_bytes: bytes) -> dict:
         rf"\b\d{{2}}/\d{{2}}/\d{{4}}\b[\s\S]{{0,180}}?\b({prod_keys_regex})\b\s+(\d+)\s+([\d,]+\.\d{{2}})\s+([\d,]+\.\d{{2}})"
     )
     articles_detail = 0
-    for m in row_pat.finditer(full_text):
+    scan_text = full_layout if row_pat.search(full_layout) else full_plain
+    for m in row_pat.finditer(scan_text):
         p_code = m.group(1)
         r_art = int(m.group(2))
         r_tariff = to_float(m.group(4))
@@ -519,16 +574,14 @@ def parse_bpc_bill_pdf(pdf_bytes: bytes) -> dict:
         revs[db_col] = round(revs[db_col] + r_tariff, 2)
         articles_detail += r_art
 
-    # Fallback Total line from detail table if Page 1 (1)+(2) regex missed
-    if articles_p1 == 0:
-        tot_m = re.search(r"\bTotal\s+(\d+)\s+[\d,]+\.\d{2}\s+[\d,]+\.\d{2}", full_text)
-        articles = int(tot_m.group(1)) if tot_m else articles_detail
-    else:
+    if articles_p1 > 0:
         articles = articles_p1
+    else:
+        tot_m = search_both(r"\bTotal\s+(\d+)\s+[\d,]+\.\d{2}\s+[\d,]+\.\d{2}", full_layout, full_plain)
+        articles = int(tot_m.group(1)) if tot_m else articles_detail
 
-    # Fallback if no product detail rows were matched
     if sum(revs.values()) == 0 and base_tariff > 0:
-        gross_m = re.search(r"Total\s+.+?\s+business\s+for\s+the\s+month\s+([\d,]+\.\d{2})", p1, re.IGNORECASE)
+        gross_m = search_both(rf"Total\s+.+?\s+business\s+for\s+the\s+month\s*{num_pat}", p1_layout, p1_plain)
         gross_val = to_float(gross_m.group(1)) if gross_m else (base_tariff + total_discount_pdf)
         if category == "BP":
             revs["rev_business_parcel"] = round(gross_val, 2)
@@ -538,43 +591,38 @@ def parse_bpc_bill_pdf(pdf_bytes: bytes) -> dict:
     if base_tariff == 0 and net_payable > 0:
         base_tariff = round(net_payable - cgst - sgst - igst, 2)
 
-    # 5. Product-wise Discount Calculation (Always rounded to whole number)
-    # Mapping per user rule:
-    # - 24/48 Speed Post Document -> disc_sp_inland_doc (Y Col)
-    # - 24 Speed Post Parcel Special -> disc_sp_inland_parcel (Z Col)
-    # - Business Parcel -> disc_business_parcel (X Col)
+    # 5. Product-wise Discount Calculation (Always rounded whole number)
     disc_business_parcel = 0.0
     disc_sp_inland_doc = 0.0
     disc_sp_inland_parcel = 0.0
 
-    r_2448_doc = re.search(r"24/48\s*Speed\s*Post\s*Document\s+(\d+(?:\.\d+)?)\s*%", full_text, re.IGNORECASE)
+    r_2448_doc = search_both(r"24/48\s*Speed\s*Post\s*Document\s+(\d+(?:\.\d+)?)\s*%", full_layout, full_plain)
     if r_2448_doc:
         pct = to_float(r_2448_doc.group(1)) / 100.0
         disc_sp_inland_doc += round_whole((revs["rev_24_sp_doc"] + revs["rev_48_sp_doc"]) * pct)
 
-    r_24_spp = re.search(r"24\s*Speed\s*Post\s*Parcel(?:\s*Special)?\s+(\d+(?:\.\d+)?)\s*%", full_text, re.IGNORECASE)
+    r_24_spp = search_both(r"24\s*Speed\s*Post\s*Parcel(?:\s*Special)?\s+(\d+(?:\.\d+)?)\s*%", full_layout, full_plain)
     if r_24_spp:
         pct = to_float(r_24_spp.group(1)) / 100.0
         disc_sp_inland_parcel += round_whole((revs["rev_24_spp_parspl"] + revs["rev_24_sp_parcel"]) * pct)
 
-    r_sp_doc = re.search(r"SP\s*Inland\s*Doc(?:ument)?\s+(\d+(?:\.\d+)?)\s*%", full_text, re.IGNORECASE)
+    r_sp_doc = search_both(r"SP\s*Inland\s*Doc(?:ument)?\s+(\d+(?:\.\d+)?)\s*%", full_layout, full_plain)
     if r_sp_doc:
         pct = to_float(r_sp_doc.group(1)) / 100.0
         disc_sp_inland_doc += round_whole(revs["rev_sp_inland_doc"] * pct)
 
-    r_sp_pcl = re.search(r"SP\s*Inland\s*Parcel\s+(\d+(?:\.\d+)?)\s*%", full_text, re.IGNORECASE)
+    r_sp_pcl = search_both(r"SP\s*Inland\s*Parcel\s+(\d+(?:\.\d+)?)\s*%", full_layout, full_plain)
     if r_sp_pcl:
         pct = to_float(r_sp_pcl.group(1)) / 100.0
         disc_sp_inland_parcel += round_whole(revs["rev_sp_inland_parcel"] * pct)
 
-    r_bp = re.search(r"Business\s*Parcel\s+(\d+(?:\.\d+)?)\s*%", full_text, re.IGNORECASE)
+    r_bp = search_both(r"Business\s*Parcel\s+(\d+(?:\.\d+)?)\s*%", full_layout, full_plain)
     if r_bp:
         pct = to_float(r_bp.group(1)) / 100.0
         disc_business_parcel += round_whole(revs["rev_business_parcel"] * pct)
     elif category == "BP" and total_discount_pdf > 0:
         disc_business_parcel = round_whole(total_discount_pdf)
 
-    # Reconcile if PDF had Total Discount applicable > 0 but rate table didn't cover it
     calc_disc_sum = disc_business_parcel + disc_sp_inland_doc + disc_sp_inland_parcel
     target_disc = round_whole(total_discount_pdf)
     if calc_disc_sum == 0 and target_disc > 0:
@@ -627,11 +675,11 @@ def login(username: str = Form(...), password: str = Form(...)):
     if not user or not hmac.compare_digest(user["password_hash"], hash_password(password)):
         raise HTTPException(status_code=401, detail="Invalid username or password")
     if user["is_active"] != 1:
-        raise HTTPException(status_code=403, detail="This user account is deactivated. Contact Administrator.")
+        raise HTTPException(status_code=403, detail="This user account is deactivated.")
     if user["role"] != "superadmin" and (not user["office_name"] or user["office_active"] != 1):
         raise HTTPException(status_code=403, detail="This office account is currently deactivated.")
 
-    office_name = "Portal Super Admin" if user["role"] == "superadmin" else user["office_name"]
+    office_name = "System Administration" if user["role"] == "superadmin" else user["office_name"]
     payload = {
         "username": user["username"],
         "role": user["role"],
@@ -1081,8 +1129,8 @@ async def upload_pdf_bills(
     office_id = user["office_id"]
     if not files:
         raise HTTPException(status_code=400, detail="Please select at least one PDF file")
-    if len(files) > 25:
-        raise HTTPException(status_code=400, detail="Please upload maximum 25 PDF files at a time")
+    if len(files) > 30:
+        raise HTTPException(status_code=400, detail="Please upload maximum 30 PDF files at a time")
 
     now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     results = []
@@ -1110,14 +1158,12 @@ async def upload_pdf_bills(
                     results.append({"filename": fname, "status": "FAILED", "message": str(e)})
                     continue
                 finally:
-                    # Immediately discard raw PDF bytes from memory (zero disk/cloud storage used)
                     del content
 
                 fy = parsed["financial_year"]
                 m_name = parsed["month_name"]
                 m_order = parsed["month_order"]
 
-                # Duplicate check: same office + FY + month + contract_id + invoice_number
                 cur.execute(
                     """SELECT id FROM monthly_records
                        WHERE office_id = %s AND financial_year = %s AND month_name = %s
@@ -1137,7 +1183,6 @@ async def upload_pdf_bills(
                     })
                     continue
 
-                # Find or create an active batch for this month
                 b_key = (fy, m_name)
                 if b_key not in batch_cache:
                     cur.execute(
@@ -1161,7 +1206,6 @@ async def upload_pdf_bills(
                         batch_cache[b_key] = cur.fetchone()["id"]
                 batch_id = batch_cache[b_key]
 
-                # Upsert customer
                 cur.execute(
                     "SELECT contract_id FROM customers WHERE office_id = %s AND contract_id = %s",
                     (office_id, parsed["contract_id"]),
@@ -1187,7 +1231,6 @@ async def upload_pdf_bills(
                         ),
                     )
 
-                # Insert monthly record
                 cur.execute(
                     """INSERT INTO monthly_records (
                         office_id, batch_id, financial_year, month_name, month_order,
