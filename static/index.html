@@ -269,7 +269,7 @@
           </div>
           <div>
             <h2 class="font-bold text-lg text-slate-900">Upload Customer PDF Bills (.pdf)</h2>
-            <p class="text-xs text-slate-500 mt-0.5">Automatically extracts Customer, Contract, Invoice, Month, Articles, Product-wise Revenue (Cols A–Z), Rounded Discounts & GST. PDFs are not saved on server.</p>
+            <p class="text-xs text-slate-500 mt-0.5">Automatically extracts Customer, Contract, Invoice, Month, Articles, Product-wise Revenue, Rounded Discounts & GST. PDFs are not saved on server.</p>
           </div>
         </div>
         <form id="pdfUploadForm" class="bg-slate-50/80 border-2 border-dashed border-slate-300 hover:border-red-400 rounded-xl p-4 grid grid-cols-1 md:grid-cols-4 gap-4 items-end transition">
@@ -303,7 +303,7 @@
             </div>
             <div>
               <h2 class="font-bold text-lg text-slate-900">Upload Monthly Consolidated Excel (.xlsx)</h2>
-              <p class="text-xs text-slate-500 mt-0.5">Imports all Columns A to Z (Customer, Mail-Type Base Tariffs, CGST/SGST/IGST, Discounts).</p>
+              <p class="text-xs text-slate-500 mt-0.5">Imports Customer, Mail-Type Base Tariffs, CGST/SGST/IGST, and Discounts.</p>
             </div>
           </div>
           <button type="button" onclick="downloadMonthlyTemplate()" class="bg-slate-800 hover:bg-slate-900 text-white text-xs font-semibold px-4 py-2 rounded-xl shadow-sm transition">
@@ -551,13 +551,13 @@
       </div>
     </section>
 
-    <!-- CUSTOM REPORT BUILDER (ALL A-Z COLUMNS) -->
+    <!-- CUSTOM REPORT BUILDER -->
     <section id="tab-custom" class="tab-panel hidden space-y-4">
       <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-6 space-y-5">
         <div class="flex flex-wrap items-center justify-between gap-2">
           <div>
-            <h2 class="font-bold text-lg text-slate-900">Custom Report Builder (All Columns A–Z)</h2>
-            <p class="text-xs text-slate-500">Filter by Month, Category, Type, Mail Type & choose exact Columns A–Z to view, sort, and export with Grand Totals.</p>
+            <h2 class="font-bold text-lg text-slate-900">Custom Report Builder</h2>
+            <p class="text-xs text-slate-500">Filter by Month, Category, Type, Mail Type & choose columns to view, sort, and export with Grand Totals.</p>
           </div>
           <div class="flex gap-2">
             <button onclick="loadCustomReport()" class="bg-red-700 hover:bg-red-800 text-white px-4 py-2 rounded-xl text-sm font-semibold shadow-sm transition">Run Report</button>
@@ -569,7 +569,7 @@
           <div>
             <label class="block text-xs font-semibold text-slate-600 mb-1">Group By (Rows)</label>
             <select id="custGroup" class="w-full border border-slate-300 rounded-lg px-2.5 py-2 text-sm font-medium">
-              <option value="detailed">Individual Rows (A–Z)</option>
+              <option value="detailed">Individual Rows (Detailed)</option>
               <option value="customer">Customer (Merged)</option>
               <option value="contract">Contract ID</option>
               <option value="month">Month</option>
@@ -631,9 +631,9 @@
 
         <div id="customColPickerWrap" class="bg-slate-50 rounded-xl border border-slate-200 p-3.5">
           <div class="flex flex-wrap items-center justify-between gap-2 mb-2.5">
-            <span class="text-xs font-bold uppercase tracking-wide text-slate-600">Columns to Display & Export (Cols A–Z)</span>
+            <span class="text-xs font-bold uppercase tracking-wide text-slate-600">Columns to Display & Export</span>
             <div class="flex flex-wrap gap-2 text-[11px]">
-              <button type="button" onclick="applyColPreset('all')" class="px-2.5 py-1 rounded-lg bg-slate-800 text-white font-medium">All A–Z</button>
+              <button type="button" onclick="applyColPreset('all')" class="px-2.5 py-1 rounded-lg bg-slate-800 text-white font-medium">Select All</button>
               <button type="button" onclick="applyColPreset('summary')" class="px-2.5 py-1 rounded-lg bg-white border border-slate-300 hover:bg-slate-100 font-medium">Summary Only</button>
               <button type="button" onclick="applyColPreset('mail')" class="px-2.5 py-1 rounded-lg bg-white border border-slate-300 hover:bg-slate-100 font-medium">Mail Types</button>
               <button type="button" onclick="applyColPreset('taxdisc')" class="px-2.5 py-1 rounded-lg bg-white border border-slate-300 hover:bg-slate-100 font-medium">GST & Discounts</button>
