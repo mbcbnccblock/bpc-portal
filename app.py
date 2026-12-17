@@ -7,6 +7,7 @@ from datetime import date, datetime
 from decimal import Decimal, ROUND_HALF_UP
 from typing import List, Optional
 
+import pdfplumber
 import psycopg2
 from psycopg2.extras import RealDictCursor
 from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, UploadFile
@@ -17,7 +18,6 @@ from openpyxl import Workbook, load_workbook
 from openpyxl.styles import Font, PatternFill
 from openpyxl.utils import get_column_letter
 from openpyxl.worksheet.datavalidation import DataValidation
-from pypdf import PdfReader
 
 APP_SECRET = os.environ.get("APP_SECRET", "change-this-secret-key-in-production")
 DATABASE_URL = os.environ.get("DATABASE_URL", "")
@@ -491,32 +491,41 @@ def month_year_to_fy(month_name: str, year: int) -> str:
     return f"{year}-{str(year + 1)[-2:]}"
 
 
-def extract_page_texts(page) -> tuple[str, str]:
-    plain = page.extract_text() or ""
-    try:
-        layout_raw = page.extract_text(extraction_mode="layout") or ""
-        layout = "\n".join(re.sub(r"[ \t]+", " ", ln).strip() for ln in layout_raw.splitlines() if ln.strip())
-    except Exception:
-        layout = plain
-    return plain, layout
+def _clean_cell(c) -> str:
+    return re.sub(r"\s+", " ", (c or "")).strip()
 
 
-def search_both(pattern: str, text_a: str, text_b: str):
-    m = re.search(pattern, text_a, re.IGNORECASE)
-    return m if m else re.search(pattern, text_b, re.IGNORECASE)
+def _last_num_in_row(cells: List[str]) -> Optional[float]:
+    for c in reversed(cells):
+        m = re.search(r"([\d,]+(?:\.\d{1,2})?)", c)
+        if m:
+            return to_float(m.group(1))
+    return None
 
 
 def parse_bpc_bill_pdf(pdf_bytes: bytes) -> dict:
-    reader = PdfReader(io.BytesIO(pdf_bytes))
-    if not reader.pages:
-        raise ValueError("Empty PDF file")
-
     plain_pages = []
     layout_pages = []
-    for p in reader.pages:
-        pl, ly = extract_page_texts(p)
-        plain_pages.append(pl)
-        layout_pages.append(ly)
+    all_tables = []
+    p1_tables = []
+
+    with pdfplumber.open(io.BytesIO(pdf_bytes)) as pdf:
+        if not pdf.pages:
+            raise ValueError("Empty PDF file")
+        for idx, page in enumerate(pdf.pages):
+            plain = page.extract_text() or ""
+            try:
+                layout_raw = page.extract_text(layout=True) or plain
+                layout = "\n".join(re.sub(r"[ \t]+", " ", ln).strip() for ln in layout_raw.splitlines() if ln.strip())
+            except Exception:
+                layout = plain
+            plain_pages.append(plain)
+            layout_pages.append(layout)
+
+            tables = page.extract_tables() or []
+            if idx == 0:
+                p1_tables = tables
+            all_tables.extend(tables)
 
     p1_plain = plain_pages[0]
     p1_layout = layout_pages[0]
@@ -525,6 +534,10 @@ def parse_bpc_bill_pdf(pdf_bytes: bytes) -> dict:
 
     if not full_plain.strip() and not full_layout.strip():
         raise ValueError("No readable text found in PDF (scanned image PDF is not supported)")
+
+    def search_both(pattern: str, text_a: str, text_b: str):
+        m = re.search(pattern, text_a, re.IGNORECASE)
+        return m if m else re.search(pattern, text_b, re.IGNORECASE)
 
     # 1. Header fields
     cust_m = search_both(r"Customer\s*:\s*(\d+)\s*-\s*([^\n]+)", p1_plain, p1_layout)
@@ -547,15 +560,14 @@ def parse_bpc_bill_pdf(pdf_bytes: bytes) -> dict:
     mon_m = search_both(r"Month\s*:\s*([A-Za-z]+)[\s-]+(\d{4})", p1_plain, p1_layout)
     if not mon_m:
         raise ValueError("Billing Month & Year not found in PDF")
-    raw_mon = mon_m.group(1).strip().lower()
-    month_name = MONTH_ABBR.get(raw_mon)
+    month_name = MONTH_ABBR.get(mon_m.group(1).strip().lower())
     if not month_name:
         raise ValueError(f"Unrecognized month '{mon_m.group(1)}' in PDF")
     bill_year = int(mon_m.group(2))
     financial_year = month_year_to_fy(month_name, bill_year)
 
-    # 2. Category & Account Type
-    head_txt = (p1_plain[:700] + " " + p1_layout[:700]).upper()
+    # 2. Category & Account Type (join hyphenated line wraps like AD-\nVANCE)
+    head_txt = re.sub(r"-\s*\n\s*", "", p1_plain[:800] + " " + p1_layout[:800]).upper()
     if "INDIAPOST PARCEL" in head_txt or "BUSINESS PARCEL" in head_txt:
         category = "BP"
     elif "SPEED POST" in head_txt or "SPEEDPOST" in head_txt:
@@ -570,68 +582,165 @@ def parse_bpc_bill_pdf(pdf_bytes: bytes) -> dict:
     else:
         account_type = "Advance"
 
-    # 3. Page 1 Summary Numbers
-    num_pat = r"[:\-]?\s*(?:Rs\.?|INR|₹)?\s*([\d,]+(?:\.\d{1,2})?)"
-
-    disc_m = search_both(rf"Total\s+Discount\s+applicable\s*{num_pat}", p1_layout, p1_plain)
-    total_discount_pdf = to_float(disc_m.group(1)) if disc_m else 0.0
-
-    net_chg_m = search_both(rf"Net\s+.+?\s+charges\s*{num_pat}", p1_layout, p1_plain)
-    base_tariff = to_float(net_chg_m.group(1)) if net_chg_m else 0.0
-
-    cgst_m = search_both(rf"CGST[^\n]*?Tax\s+applicable\s*{num_pat}", p1_layout, p1_plain)
-    sgst_m = search_both(rf"SGST[^\n]*?Tax\s+applicable\s*{num_pat}", p1_layout, p1_plain)
-    igst_m = search_both(rf"IGST[^\n]*?Tax\s+applicable\s*{num_pat}", p1_layout, p1_plain)
-    cgst = to_float(cgst_m.group(1)) if cgst_m else 0.0
-    sgst = to_float(sgst_m.group(1)) if sgst_m else 0.0
-    igst = to_float(igst_m.group(1)) if igst_m else 0.0
-
-    payable_m = (
-        search_both(rf"(?:Net|Total)\s+payable\s+amount\s*{num_pat}", p1_layout, p1_plain)
-        or search_both(rf"Net\s+Amount\s+Payable\s*{num_pat}", p1_layout, p1_plain)
-        or search_both(rf"(?:Net|Total)\s+payable\s+amount\s*{num_pat}", full_layout, full_plain)
-    )
-    if payable_m:
-        net_payable = to_float(payable_m.group(1))
-    elif base_tariff > 0:
-        net_payable = round(base_tariff + cgst + sgst + igst, 2)
-    else:
-        net_payable = 0.0
-
+    # 3. Page 1 Summary Numbers (exact table cells first, regex fallback second)
+    total_discount_pdf = 0.0
+    base_tariff = 0.0
+    cgst = 0.0
+    sgst = 0.0
+    igst = 0.0
+    net_payable = 0.0
     articles_p1 = 0
-    art_m = search_both(
-        r"\(1\)\s*\(2\)\s*\(3\)\s*\(4\)[\s\S]{0,80}?(\d+)\s+(\d+)\s+[\d,]+\.\d{2}\s+[\d,]+\.\d{2}",
-        p1_layout,
-        p1_plain,
-    )
-    if art_m:
-        articles_p1 = int(art_m.group(1)) + int(art_m.group(2))
+    gross_p1 = 0.0
 
-    # 4. Product-wise Revenue across detail pages
+    for tbl in p1_tables:
+        saw_1234_header = False
+        for row in tbl:
+            cells = [_clean_cell(c) for c in row if _clean_cell(c)]
+            if not cells:
+                continue
+            joined = " ".join(cells).lower()
+
+            if "(1)" in joined and "(2)" in joined and "(3)" in joined:
+                saw_1234_header = True
+                continue
+            if saw_1234_header:
+                saw_1234_header = False
+                nums = [to_float(c) for c in cells if re.fullmatch(r"[\d,]+(?:\.\d{1,2})?", c)]
+                if len(nums) >= 2:
+                    articles_p1 = int(round(nums[0] + nums[1]))
+                continue
+
+            if "business for the month" in joined:
+                val = _last_num_in_row(cells)
+                if val is not None:
+                    gross_p1 = val
+            elif "total discount applicable" in joined:
+                val = _last_num_in_row(cells)
+                if val is not None:
+                    total_discount_pdf = val
+            elif "net " in joined and " charges" in joined:
+                val = _last_num_in_row(cells)
+                if val is not None:
+                    base_tariff = val
+            elif "cgst" in joined and "tax applicable" in joined:
+                val = _last_num_in_row(cells)
+                if val is not None:
+                    cgst = val
+            elif "sgst" in joined and "tax applicable" in joined:
+                val = _last_num_in_row(cells)
+                if val is not None:
+                    sgst = val
+            elif "igst" in joined and "tax applicable" in joined:
+                val = _last_num_in_row(cells)
+                if val is not None:
+                    igst = val
+            elif "net payable amount" in joined or "net amount to be received" in joined or "total payable amount" in joined:
+                val = _last_num_in_row(cells)
+                if val is not None:
+                    net_payable = val
+
+    # Regex fallbacks on Page 1 text
+    num_pat = r"[:\-]?\s*(?:Rs\.?|INR|₹)?\s*([\d,]+(?:\.\d{1,2})?)"
+    if total_discount_pdf == 0:
+        m = search_both(rf"Total\s+Discount\s+applicable\s*{num_pat}", p1_layout, p1_plain)
+        if m:
+            total_discount_pdf = to_float(m.group(1))
+    if base_tariff == 0:
+        m = search_both(rf"Net\s+.+?\s+charges\s*{num_pat}", p1_layout, p1_plain)
+        if m:
+            base_tariff = to_float(m.group(1))
+    if cgst == 0:
+        m = search_both(rf"CGST[^\n]*?Tax\s+applicable\s*{num_pat}", p1_layout, p1_plain)
+        if m:
+            cgst = to_float(m.group(1))
+    if sgst == 0:
+        m = search_both(rf"SGST[^\n]*?Tax\s+applicable\s*{num_pat}", p1_layout, p1_plain)
+        if m:
+            sgst = to_float(m.group(1))
+    if igst == 0:
+        m = search_both(rf"IGST[^\n]*?Tax\s+applicable\s*{num_pat}", p1_layout, p1_plain)
+        if m:
+            igst = to_float(m.group(1))
+    if net_payable == 0:
+        m = (
+            search_both(rf"(?:Net|Total)\s+payable\s+amount\s*{num_pat}", p1_layout, p1_plain)
+            or search_both(rf"Net\s+amount\s+to\s+be\s+received\s*{num_pat}", p1_layout, p1_plain)
+            or search_both(rf"(?:Net|Total)\s+payable\s+amount\s*{num_pat}", full_layout, full_plain)
+        )
+        if m:
+            net_payable = to_float(m.group(1))
+        elif base_tariff > 0:
+            net_payable = round(base_tariff + cgst + sgst + igst, 2)
+
+    if articles_p1 == 0:
+        art_m = search_both(
+            r"\(1\)\s*\(2\)\s*\(3\)\s*\(4\)[\s\S]{0,80}?(\d+)\s+(\d+)\s+[\d,]+\.\d{2}\s+[\d,]+\.\d{2}",
+            p1_layout,
+            p1_plain,
+        )
+        if art_m:
+            articles_p1 = int(art_m.group(1)) + int(art_m.group(2))
+
+    # 4. Product-wise Revenue across ALL PDF tables (exact cell parsing!)
     revs = {col: 0.0 for col in MAIL_TYPE_LABELS.keys()}
-    prod_keys_regex = "|".join(sorted(PDF_PRODUCT_TO_DB.keys(), key=len, reverse=True))
-    row_pat = re.compile(
-        rf"\b\d{{2}}/\d{{2}}/\d{{4}}\b[\s\S]{{0,180}}?\b({prod_keys_regex})\b\s+(\d+)\s+([\d,]+\.\d{{2}})\s+([\d,]+\.\d{{2}})"
-    )
     articles_detail = 0
-    scan_text = full_layout if row_pat.search(full_layout) else full_plain
-    for m in row_pat.finditer(scan_text):
-        p_code = m.group(1)
-        r_art = int(m.group(2))
-        r_tariff = to_float(m.group(4))
-        db_col = PDF_PRODUCT_TO_DB[p_code]
-        revs[db_col] = round(revs[db_col] + r_tariff, 2)
-        articles_detail += r_art
+    discount_rates = []  # collect (article_type_label, pct_float)
+
+    for tbl in all_tables:
+        for row in tbl:
+            raw_cells = [c for c in row]
+            clean_cells = [_clean_cell(c) for c in raw_cells]
+
+            # Check if row is a Product Detail row (contains a known Product Type token)
+            matched_prod = None
+            matched_idx = -1
+            for idx_c, cell_txt in enumerate(clean_cells):
+                token_key = re.sub(r"\s+", "", cell_txt).upper()
+                if token_key in PDF_PRODUCT_TO_DB:
+                    matched_prod = PDF_PRODUCT_TO_DB[token_key]
+                    matched_idx = idx_c
+                    break
+
+            if matched_prod:
+                trailing_nums = []
+                for cell_txt in clean_cells[matched_idx + 1:]:
+                    if re.fullmatch(r"[\d,]+(?:\.\d{1,2})?", cell_txt):
+                        trailing_nums.append(to_float(cell_txt))
+                if len(trailing_nums) >= 2:
+                    r_art = int(round(trailing_nums[0]))
+                    r_tariff = trailing_nums[-1]
+                    revs[matched_prod] = round(revs[matched_prod] + r_tariff, 2)
+                    articles_detail += r_art
+                continue
+
+            # Check if row is an Article Wise Discount Rates row (last non-empty cell ends with %)
+            non_empty = [c for c in clean_cells if c]
+            if len(non_empty) >= 2 and re.fullmatch(r"\d+(?:\.\d+)?\s*%", non_empty[-1]):
+                pct_val = to_float(non_empty[-1].replace("%", "")) / 100.0
+                discount_rates.append((" ".join(non_empty[:-1]).lower(), pct_val))
+
+    # Text regex fallback for product rows if tables yielded 0
+    if sum(revs.values()) == 0:
+        prod_keys_regex = "|".join(sorted(PDF_PRODUCT_TO_DB.keys(), key=len, reverse=True))
+        row_pat = re.compile(
+            rf"\b({prod_keys_regex})\b\s+(\d+)\s+([\d,]+\.\d{{2}})\s+([\d,]+\.\d{{2}})"
+        )
+        scan_text = full_layout if row_pat.search(full_layout) else full_plain
+        for m in row_pat.finditer(scan_text):
+            db_col = PDF_PRODUCT_TO_DB[m.group(1)]
+            revs[db_col] = round(revs[db_col] + to_float(m.group(4)), 2)
+            articles_detail += int(m.group(2))
 
     if articles_p1 > 0:
         articles = articles_p1
+    elif articles_detail > 0:
+        articles = articles_detail
     else:
         tot_m = search_both(r"\bTotal\s+(\d+)\s+[\d,]+\.\d{2}\s+[\d,]+\.\d{2}", full_layout, full_plain)
-        articles = int(tot_m.group(1)) if tot_m else articles_detail
+        articles = int(tot_m.group(1)) if tot_m else 0
 
     if sum(revs.values()) == 0 and base_tariff > 0:
-        gross_m = search_both(rf"Total\s+.+?\s+business\s+for\s+the\s+month\s*{num_pat}", p1_layout, p1_plain)
-        gross_val = to_float(gross_m.group(1)) if gross_m else (base_tariff + total_discount_pdf)
+        gross_val = gross_p1 if gross_p1 > 0 else (base_tariff + total_discount_pdf)
         if category == "BP":
             revs["rev_business_parcel"] = round(gross_val, 2)
         else:
@@ -647,43 +756,54 @@ def parse_bpc_bill_pdf(pdf_bytes: bytes) -> dict:
     if net_payable == 0 and articles == 0:
         raise ValueError("Could not locate bill totals on Page 1")
 
-    # 5. Product-wise Discount Calculation (Always rounded whole number)
+    # 5. Product-wise Discount Calculation (Always ROUND to whole number)
+    # Mapping:
+    # - 24/48 Speed Post Document -> disc_sp_inland_doc (Col Y)
+    # - 24 Speed Post Parcel Special -> disc_sp_inland_parcel (Col Z)
+    # - Business Parcel -> disc_business_parcel (Col X)
     disc_business_parcel = 0.0
     disc_sp_inland_doc = 0.0
     disc_sp_inland_parcel = 0.0
 
-    r_2448_doc = search_both(r"24/48\s*Speed\s*Post\s*Document\s+(\d+(?:\.\d+)?)\s*%", full_layout, full_plain)
-    if r_2448_doc:
-        pct = to_float(r_2448_doc.group(1)) / 100.0
-        disc_sp_inland_doc += round_whole((revs["rev_24_sp_doc"] + revs["rev_48_sp_doc"]) * pct)
+    for label, pct in discount_rates:
+        if "discount % applicable" in label:
+            continue
+        if "24/48" in label and "doc" in label:
+            disc_sp_inland_doc += round_whole((revs["rev_24_sp_doc"] + revs["rev_48_sp_doc"]) * pct)
+        elif "24" in label and ("parcel" in label or "special" in label or "spp" in label):
+            disc_sp_inland_parcel += round_whole((revs["rev_24_spp_parspl"] + revs["rev_24_sp_parcel"]) * pct)
+        elif "sp inland doc" in label:
+            disc_sp_inland_doc += round_whole(revs["rev_sp_inland_doc"] * pct)
+        elif "sp inland parcel" in label:
+            disc_sp_inland_parcel += round_whole(revs["rev_sp_inland_parcel"] * pct)
+        elif "business parcel" in label:
+            disc_business_parcel += round_whole(revs["rev_business_parcel"] * pct)
 
-    r_24_spp = search_both(r"24\s*Speed\s*Post\s*Parcel(?:\s*Special)?\s+(\d+(?:\.\d+)?)\s*%", full_layout, full_plain)
-    if r_24_spp:
-        pct = to_float(r_24_spp.group(1)) / 100.0
-        disc_sp_inland_parcel += round_whole((revs["rev_24_spp_parspl"] + revs["rev_24_sp_parcel"]) * pct)
+    # Regex fallback if discount_rates table wasn't matched
+    if (disc_business_parcel + disc_sp_inland_doc + disc_sp_inland_parcel) == 0 and total_discount_pdf > 0:
+        r_2448_doc = search_both(r"24/48\s*Speed\s*Post\s*Document\s+(\d+(?:\.\d+)?)\s*%", full_layout, full_plain)
+        if r_2448_doc:
+            pct = to_float(r_2448_doc.group(1)) / 100.0
+            disc_sp_inland_doc += round_whole((revs["rev_24_sp_doc"] + revs["rev_48_sp_doc"]) * pct)
 
-    r_sp_doc = search_both(r"SP\s*Inland\s*Doc(?:ument)?\s+(\d+(?:\.\d+)?)\s*%", full_layout, full_plain)
-    if r_sp_doc:
-        pct = to_float(r_sp_doc.group(1)) / 100.0
-        disc_sp_inland_doc += round_whole(revs["rev_sp_inland_doc"] * pct)
+        r_24_spp = search_both(r"24\s*Speed\s*Post\s*Parcel(?:\s*Special)?\s+(\d+(?:\.\d+)?)\s*%", full_layout, full_plain)
+        if r_24_spp:
+            pct = to_float(r_24_spp.group(1)) / 100.0
+            disc_sp_inland_parcel += round_whole((revs["rev_24_spp_parspl"] + revs["rev_24_sp_parcel"]) * pct)
 
-    r_sp_pcl = search_both(r"SP\s*Inland\s*Parcel\s+(\d+(?:\.\d+)?)\s*%", full_layout, full_plain)
-    if r_sp_pcl:
-        pct = to_float(r_sp_pcl.group(1)) / 100.0
-        disc_sp_inland_parcel += round_whole(revs["rev_sp_inland_parcel"] * pct)
+        r_bp = search_both(r"Business\s*Parcel\s+(\d+(?:\.\d+)?)\s*%", full_layout, full_plain)
+        if r_bp:
+            pct = to_float(r_bp.group(1)) / 100.0
+            disc_business_parcel += round_whole(revs["rev_business_parcel"] * pct)
 
-    r_bp = search_both(r"Business\s*Parcel\s+(\d+(?:\.\d+)?)\s*%", full_layout, full_plain)
-    if r_bp:
-        pct = to_float(r_bp.group(1)) / 100.0
-        disc_business_parcel += round_whole(revs["rev_business_parcel"] * pct)
-    elif category == "BP" and total_discount_pdf > 0:
-        disc_business_parcel = round_whole(total_discount_pdf)
-
+    # Final safety fallback if PDF has Total Discount applicable > 0
     calc_disc_sum = disc_business_parcel + disc_sp_inland_doc + disc_sp_inland_parcel
     target_disc = round_whole(total_discount_pdf)
     if calc_disc_sum == 0 and target_disc > 0:
         if category == "BP":
             disc_business_parcel = target_disc
+        elif revs["rev_24_spp_parspl"] > 0 or revs["rev_24_sp_parcel"] > 0:
+            disc_sp_inland_parcel = target_disc
         else:
             disc_sp_inland_doc = target_disc
 
@@ -2153,7 +2273,7 @@ def export_dues_report(
     )
 
 
-# ---------------- CUSTOM REPORT BUILDER (ALL A-Z COLUMNS) ----------------
+# ---------------- CUSTOM REPORT BUILDER ----------------
 
 def compute_custom_report(
     conn,
