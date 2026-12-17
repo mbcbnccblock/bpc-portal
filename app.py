@@ -15,6 +15,7 @@ from fastapi.staticfiles import StaticFiles
 from itsdangerous import BadSignature, URLSafeTimedSerializer
 from openpyxl import Workbook, load_workbook
 from openpyxl.styles import Font, PatternFill
+from openpyxl.utils import get_column_letter
 from openpyxl.worksheet.datavalidation import DataValidation
 from pypdf import PdfReader
 
@@ -114,8 +115,7 @@ MAIL_TYPE_LABELS = {
     "rev_sp_inland_parcel": "SP INLAND PARCEL",
 }
 
-# Full A-Z Pivot Column Definitions
-PIVOT_COLUMNS = [
+CUSTOM_COLUMNS = [
     ("month_name", "Month"),
     ("customer_name", "Customer Name"),
     ("category", "Category"),
@@ -147,8 +147,8 @@ PIVOT_COLUMNS = [
     ("disc_sp_inland_parcel", "DISC SP INLAND PARCEL"),
     ("total_discount", "Total Discount"),
 ]
-PIVOT_COL_LABELS = dict(PIVOT_COLUMNS)
-NUMERIC_PIVOT_COLS = {
+CUSTOM_COL_LABELS = dict(CUSTOM_COLUMNS)
+NUMERIC_CUSTOM_COLS = {
     "invoice_count", "articles", "total_amount", "base_tariff",
     "rev_24_sp_doc", "rev_24_sp_parcel", "rev_24_spp_parspl", "rev_48_sp_doc",
     "rev_business_parcel", "rev_fgn_air_parcel", "rev_fgn_sp_doc", "rev_fgn_sp_merch",
@@ -394,7 +394,7 @@ def log_audit(conn, action: str, user: dict, details: str, office_id: Optional[s
 
 def verify_supervisor_password(conn, username: str, office_id: str, password: str):
     if not password:
-        raise HTTPException(status_code=403, detail="Supervisor password confirmation is required")
+        raise HTTPException(status_code=403, detail="Password confirmation is required")
     with conn.cursor() as cur:
         cur.execute(
             "SELECT password_hash, role, office_id FROM users WHERE username = %s AND is_active = 1",
@@ -407,7 +407,7 @@ def verify_supervisor_password(conn, username: str, office_id: str, password: st
         or row["office_id"] != office_id
         or not hmac.compare_digest(row["password_hash"], hash_password(password))
     ):
-        raise HTTPException(status_code=403, detail="Invalid supervisor password. Deletion denied.")
+        raise HTTPException(status_code=403, detail="Invalid password. Deletion denied.")
 
 
 def get_current_user(authorization: Optional[str] = Header(None)):
@@ -429,13 +429,13 @@ def require_office_user(user: dict = Depends(get_current_user)):
 
 def require_supervisor(user: dict = Depends(require_office_user)):
     if user.get("role") != "supervisor":
-        raise HTTPException(status_code=403, detail="Supervisor authorization required for this action")
+        raise HTTPException(status_code=403, detail="Authorization required for this action")
     return user
 
 
 def require_superadmin(user: dict = Depends(get_current_user)):
     if user.get("role") != "superadmin":
-        raise HTTPException(status_code=403, detail="Super Admin authorization required")
+        raise HTTPException(status_code=403, detail="System administration authorization required")
     return user
 
 
@@ -598,7 +598,6 @@ def parse_bpc_bill_pdf(pdf_bytes: bytes) -> dict:
     else:
         net_payable = 0.0
 
-    # Articles from Page 1 (1) + (2)
     articles_p1 = 0
     art_m = search_both(
         r"\(1\)\s*\(2\)\s*\(3\)\s*\(4\)[\s\S]{0,80}?(\d+)\s+(\d+)\s+[\d,]+\.\d{2}\s+[\d,]+\.\d{2}",
@@ -1016,7 +1015,122 @@ def admin_delete_user(user_id: int, user: dict = Depends(require_superadmin)):
     return {"message": f"User '{target['username']}' deleted successfully."}
 
 
-# ---------------- UPLOAD (EXCEL + BULK PDF), ENTRIES & SUPERVISOR DELETE ----------------
+# ---------------- UPLOAD (EXCEL + TEMPLATE + BULK PDF), ENTRIES & DELETE ----------------
+
+@app.get("/api/upload/template")
+def download_monthly_upload_template(user: dict = Depends(require_office_user)):
+    office_id = user["office_id"]
+    office_name = user.get("office_name", office_id)
+    conn = get_db()
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                "SELECT customer_name, category, customer_id, contract_id, account_type FROM customers WHERE office_id = %s ORDER BY customer_name ASC",
+                (office_id,),
+            )
+            custs = cur.fetchall()
+    finally:
+        conn.close()
+
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Monthly Billing"
+
+    row1_cols = [
+        "Customer Name", "Category", "Customer ID", "Contract ID",
+        "Type", "Invoice Number", "Articles", "Amount", "BASE TARIFF",
+    ]
+    for i, title in enumerate(row1_cols, start=1):
+        ws.cell(row=1, column=i, value=title)
+
+    ws.cell(row=1, column=10, value="BASE TARIFF")
+    ws.merge_cells("J1:T1")
+    ws.cell(row=1, column=21, value="GST")
+    ws.merge_cells("U1:W1")
+    ws.cell(row=1, column=24, value="DISCOUNT")
+    ws.merge_cells("X1:Z1")
+
+    col_specs = [
+        (10, "24 SPEEDPOST DOC", "1201015700"),
+        (11, "24 SPEEDPOST PARCEL", "1201016000"),
+        (12, "24 SPP PARSPL", "1201018200"),
+        (13, "48 SPEEDPOST DOC", "1201015800"),
+        (14, "BUSINESS PARCEL", "1201002300"),
+        (15, "FGN AIR PARCEL", "1201002800"),
+        (16, "FGN SP DOCUMENT", "1201017500"),
+        (17, "FGN SP MERCHANDISE", "1201017600"),
+        (18, "PARCEL", "1201003600"),
+        (19, "SP INLAND DOC", "1201000600"),
+        (20, "SP INLAND PARCEL", "1201003400"),
+        (21, "CGST", "8661000100"),
+        (22, "SGST", "8661000200"),
+        (23, "IGST", "8661000400"),
+        (24, "BUSINESS PARCEL", "1201015200"),
+        (25, "SP INLAND DOC", "1201016200"),
+        (26, "SP INLAND PARCEL", "1201016300"),
+    ]
+    for col_idx, label, gl_code in col_specs:
+        ws.cell(row=2, column=col_idx, value=label)
+        ws.cell(row=3, column=col_idx, value=gl_code)
+
+    red_fill = PatternFill(start_color="B91C1C", end_color="B91C1C", fill_type="solid")
+    slate_fill = PatternFill(start_color="1E293B", end_color="1E293B", fill_type="solid")
+    sub_fill = PatternFill(start_color="E2E8F0", end_color="E2E8F0", fill_type="solid")
+    white_bold = Font(color="FFFFFF", bold=True)
+    dark_bold = Font(color="0F172A", bold=True)
+
+    for c_i in range(1, 27):
+        c1 = ws.cell(row=1, column=c_i)
+        c1.fill = red_fill if c_i <= 9 else slate_fill
+        c1.font = white_bold
+        c2 = ws.cell(row=2, column=c_i)
+        c2.fill = sub_fill
+        c2.font = dark_bold
+        c3 = ws.cell(row=3, column=c_i)
+        c3.fill = sub_fill
+        c3.font = Font(color="475569", size=9)
+        ws.column_dimensions[get_column_letter(c_i)].width = 28 if c_i == 1 else 18
+
+    dv_cat = DataValidation(type="list", formula1='"SP,BP,R"', allow_blank=True)
+    dv_type = DataValidation(type="list", formula1='"BNPL,Advance,Advance COD"', allow_blank=True)
+    ws.add_data_validation(dv_cat)
+    ws.add_data_validation(dv_type)
+    dv_cat.add("B4:B500")
+    dv_type.add("E4:E500")
+
+    ws2 = wb.create_sheet("Registered Customers")
+    ws2.append(["Customer Name", "Category", "Customer ID", "Contract ID", "Type"])
+    for c_i in range(1, 6):
+        cell = ws2.cell(row=1, column=c_i)
+        cell.fill = slate_fill
+        cell.font = white_bold
+    for c in custs:
+        ws2.append([c["customer_name"], c["category"] or "", c["customer_id"], c["contract_id"], c["account_type"] or ""])
+    for i, w in enumerate([34, 12, 18, 18, 16], start=1):
+        ws2.column_dimensions[get_column_letter(i)].width = w
+
+    ws3 = wb.create_sheet("Instructions")
+    for line in [
+        [f"Monthly Consolidated Billing Upload Instructions — {office_name}"],
+        ["1. Enter customer billing rows in 'Monthly Billing' sheet starting from Row 4."],
+        ["2. Do NOT delete or rename Rows 1-3 (Row 3 contains GL codes used for automatic mapping)."],
+        ["3. Required columns: Customer Name, Customer ID, Contract ID."],
+        ["4. Copy existing customer details easily from the 'Registered Customers' sheet."],
+    ]:
+        ws3.append(line)
+    ws3.cell(row=1, column=1).font = Font(bold=True, size=12)
+    ws3.column_dimensions["A"].width = 85
+
+    buf = io.BytesIO()
+    wb.save(buf)
+    buf.seek(0)
+    safe_oid = re.sub(r"[^A-Za-z0-9_-]", "", office_id)
+    return StreamingResponse(
+        buf,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": f"attachment; filename=Monthly_Billing_Template_{safe_oid}.xlsx"},
+    )
+
 
 @app.post("/api/upload")
 async def upload_excel(
@@ -1072,7 +1186,7 @@ async def upload_excel(
             if existing:
                 raise HTTPException(
                     status_code=409,
-                    detail=f"{month_name} ({financial_year}) Excel is already uploaded ({existing['filename']}). Supervisor must delete the month before re-uploading."
+                    detail=f"{month_name} ({financial_year}) Excel is already uploaded ({existing['filename']}). Delete the month first before re-uploading."
                 )
 
             cur.execute(
@@ -1578,7 +1692,6 @@ def download_payments_template(user: dict = Depends(require_office_user)):
 
     ws = wb.active
     ws.title = "BNPL Payments"
-    # Mandatory columns marked with * and Crimson Red header; Optional columns in Slate header
     headers = [
         ("Contract ID *", True),
         ("Customer Name (Optional)", False),
@@ -1600,9 +1713,8 @@ def download_payments_template(user: dict = Depends(require_office_user)):
 
     widths = [22, 32, 28, 16, 20, 24, 22, 28]
     for i, w in enumerate(widths, start=1):
-        ws.column_dimensions[chr(64 + i)].width = w
+        ws.column_dimensions[get_column_letter(i)].width = w
 
-    # Dropdown list for Payment Mode * column
     dv = DataValidation(
         type="list",
         formula1='"NEFT/RTGS,Cheque,DD,Online/UPI,Cash,Adjustment"',
@@ -1620,7 +1732,7 @@ def download_payments_template(user: dict = Depends(require_office_user)):
     for c in bnpl_custs:
         ws2.append([c["contract_id"], c["customer_id"], c["customer_name"], c["category"] or ""])
     for i, w in enumerate([22, 18, 36, 14], start=1):
-        ws2.column_dimensions[chr(64 + i)].width = w
+        ws2.column_dimensions[get_column_letter(i)].width = w
 
     ws3 = wb.create_sheet("Instructions")
     instructions = [
@@ -2041,7 +2153,7 @@ def export_dues_report(
     )
 
 
-# ---------------- PIVOT-STYLE CUSTOM REPORT BUILDER (ALL A-Z COLUMNS) ----------------
+# ---------------- CUSTOM REPORT BUILDER (ALL A-Z COLUMNS) ----------------
 
 def compute_custom_report(
     conn,
@@ -2203,7 +2315,7 @@ def get_custom_report(
         conn.close()
     return {
         "group_by": group_by,
-        "pivot_columns": [{"key": k, "label": v, "numeric": k in NUMERIC_PIVOT_COLS} for k, v in PIVOT_COLUMNS],
+        "columns": [{"key": k, "label": v, "numeric": k in NUMERIC_CUSTOM_COLS} for k, v in CUSTOM_COLUMNS],
         "rows": rows,
     }
 
@@ -2231,14 +2343,14 @@ def export_custom_report(
 
     wb = Workbook()
     ws = wb.active
-    ws.title = "Custom Pivot Report"
+    ws.title = "Custom Report"
 
     header_fill = PatternFill(start_color="B91C1C", end_color="B91C1C", fill_type="solid")
     header_font = Font(color="FFFFFF", bold=True)
     total_font = Font(bold=True)
 
     if group_by == "mail_type":
-        ws.append(["Mail Type", "Articles Hint", "Base Revenue (Rs.)"])
+        ws.append(["Mail Type", "Articles", "Base Revenue (Rs.)"])
         for c_i in range(1, 4):
             ws.cell(row=1, column=c_i).fill = header_fill
             ws.cell(row=1, column=c_i).font = header_font
@@ -2248,31 +2360,29 @@ def export_custom_report(
         for c_i in range(1, 4):
             ws.cell(row=ws.max_row, column=c_i).font = total_font
     else:
-        all_keys = [k for k, _ in PIVOT_COLUMNS]
+        all_keys = [k for k, _ in CUSTOM_COLUMNS]
         if columns:
-            req_cols = [c.strip() for c in columns.split(",") if c.strip() in PIVOT_COL_LABELS]
+            req_cols = [c.strip() for c in columns.split(",") if c.strip() in CUSTOM_COL_LABELS]
             selected_keys = req_cols if req_cols else all_keys
         else:
             selected_keys = all_keys
 
-        # Include Group Label if grouped by something other than detailed/customer
         include_group_label = group_by in ("month", "category", "account_type", "contract") and "customer_name" not in selected_keys
-        headers = (["Group"] if include_group_label else []) + [PIVOT_COL_LABELS[k] for k in selected_keys]
+        headers = (["Group"] if include_group_label else []) + [CUSTOM_COL_LABELS[k] for k in selected_keys]
         ws.append(headers)
         for c_i in range(1, len(headers) + 1):
             ws.cell(row=1, column=c_i).fill = header_fill
             ws.cell(row=1, column=c_i).font = header_font
 
         for r in rows:
-            row_vals = ([r["group_label"]] if include_group_label else []) + [r.get(k, 0 if k in NUMERIC_PIVOT_COLS else "") for k in selected_keys]
+            row_vals = ([r["group_label"]] if include_group_label else []) + [r.get(k, 0 if k in NUMERIC_CUSTOM_COLS else "") for k in selected_keys]
             ws.append(row_vals)
 
-        # Grand Total Row
         total_row = (["GRAND TOTAL"] if include_group_label else [])
         for idx, k in enumerate(selected_keys):
             if idx == 0 and not include_group_label:
                 total_row.append("GRAND TOTAL")
-            elif k in NUMERIC_PIVOT_COLS:
+            elif k in NUMERIC_CUSTOM_COLS:
                 total_row.append(round(sum(float(r.get(k) or 0) for r in rows), 2))
             else:
                 total_row.append("")
@@ -2286,7 +2396,7 @@ def export_custom_report(
     return StreamingResponse(
         buf,
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        headers={"Content-Disposition": f"attachment; filename=Pivot_Report_{financial_year}_{group_by}.xlsx"},
+        headers={"Content-Disposition": f"attachment; filename=Custom_Report_{financial_year}_{group_by}.xlsx"},
     )
 
 
