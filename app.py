@@ -566,7 +566,7 @@ def parse_bpc_bill_pdf(pdf_bytes: bytes) -> dict:
     bill_year = int(mon_m.group(2))
     financial_year = month_year_to_fy(month_name, bill_year)
 
-    # 2. Category & Account Type (join hyphenated line wraps like AD-\nVANCE)
+    # 2. Category & Account Type
     head_txt = re.sub(r"-\s*\n\s*", "", p1_plain[:800] + " " + p1_layout[:800]).upper()
     if "INDIAPOST PARCEL" in head_txt or "BUSINESS PARCEL" in head_txt:
         category = "BP"
@@ -582,7 +582,7 @@ def parse_bpc_bill_pdf(pdf_bytes: bytes) -> dict:
     else:
         account_type = "Advance"
 
-    # 3. Page 1 Summary Numbers (exact table cells first, regex fallback second)
+    # 3. Page 1 Summary Numbers
     total_discount_pdf = 0.0
     base_tariff = 0.0
     cgst = 0.0
@@ -639,7 +639,6 @@ def parse_bpc_bill_pdf(pdf_bytes: bytes) -> dict:
                 if val is not None:
                     net_payable = val
 
-    # Regex fallbacks on Page 1 text
     num_pat = r"[:\-]?\s*(?:Rs\.?|INR|₹)?\s*([\d,]+(?:\.\d{1,2})?)"
     if total_discount_pdf == 0:
         m = search_both(rf"Total\s+Discount\s+applicable\s*{num_pat}", p1_layout, p1_plain)
@@ -681,17 +680,15 @@ def parse_bpc_bill_pdf(pdf_bytes: bytes) -> dict:
         if art_m:
             articles_p1 = int(art_m.group(1)) + int(art_m.group(2))
 
-    # 4. Product-wise Revenue across ALL PDF tables (exact cell parsing!)
+    # 4. Product-wise Revenue across ALL PDF tables
     revs = {col: 0.0 for col in MAIL_TYPE_LABELS.keys()}
     articles_detail = 0
-    discount_rates = []  # collect (article_type_label, pct_float)
+    discount_rates = []
 
     for tbl in all_tables:
         for row in tbl:
-            raw_cells = [c for c in row]
-            clean_cells = [_clean_cell(c) for c in raw_cells]
+            clean_cells = [_clean_cell(c) for c in row]
 
-            # Check if row is a Product Detail row (contains a known Product Type token)
             matched_prod = None
             matched_idx = -1
             for idx_c, cell_txt in enumerate(clean_cells):
@@ -713,13 +710,11 @@ def parse_bpc_bill_pdf(pdf_bytes: bytes) -> dict:
                     articles_detail += r_art
                 continue
 
-            # Check if row is an Article Wise Discount Rates row (last non-empty cell ends with %)
             non_empty = [c for c in clean_cells if c]
             if len(non_empty) >= 2 and re.fullmatch(r"\d+(?:\.\d+)?\s*%", non_empty[-1]):
                 pct_val = to_float(non_empty[-1].replace("%", "")) / 100.0
                 discount_rates.append((" ".join(non_empty[:-1]).lower(), pct_val))
 
-    # Text regex fallback for product rows if tables yielded 0
     if sum(revs.values()) == 0:
         prod_keys_regex = "|".join(sorted(PDF_PRODUCT_TO_DB.keys(), key=len, reverse=True))
         row_pat = re.compile(
@@ -757,46 +752,47 @@ def parse_bpc_bill_pdf(pdf_bytes: bytes) -> dict:
         raise ValueError("Could not locate bill totals on Page 1")
 
     # 5. Product-wise Discount Calculation (Always ROUND to whole number)
-    # Mapping:
-    # - 24/48 Speed Post Document -> disc_sp_inland_doc (Col Y)
-    # - 24 Speed Post Parcel Special -> disc_sp_inland_parcel (Col Z)
-    # - Business Parcel -> disc_business_parcel (Col X)
+    # Handles spaces or underscores (e.g. "SP_INLAND_DOC", "Speed Post Parcel", "24 Speed Post Parcel Special")
     disc_business_parcel = 0.0
     disc_sp_inland_doc = 0.0
     disc_sp_inland_parcel = 0.0
 
     for label, pct in discount_rates:
-        if "discount % applicable" in label:
+        label_norm = re.sub(r"[_\s]+", " ", label).strip().lower()
+        if "discount % applicable" in label_norm:
             continue
-        if "24/48" in label and "doc" in label:
+        if "24/48" in label_norm and "doc" in label_norm:
             disc_sp_inland_doc += round_whole((revs["rev_24_sp_doc"] + revs["rev_48_sp_doc"]) * pct)
-        elif "24" in label and ("parcel" in label or "special" in label or "spp" in label):
+        elif "24" in label_norm and ("parcel" in label_norm or "special" in label_norm or "spp" in label_norm):
             disc_sp_inland_parcel += round_whole((revs["rev_24_spp_parspl"] + revs["rev_24_sp_parcel"]) * pct)
-        elif "sp inland doc" in label:
+        elif "sp inland doc" in label_norm or ("speed post" in label_norm and "doc" in label_norm):
             disc_sp_inland_doc += round_whole(revs["rev_sp_inland_doc"] * pct)
-        elif "sp inland parcel" in label:
+        elif "sp inland parcel" in label_norm or ("speed post" in label_norm and "parcel" in label_norm):
             disc_sp_inland_parcel += round_whole(revs["rev_sp_inland_parcel"] * pct)
-        elif "business parcel" in label:
+        elif "business parcel" in label_norm or "indiapost parcel" in label_norm:
             disc_business_parcel += round_whole(revs["rev_business_parcel"] * pct)
 
-    # Regex fallback if discount_rates table wasn't matched
     if (disc_business_parcel + disc_sp_inland_doc + disc_sp_inland_parcel) == 0 and total_discount_pdf > 0:
         r_2448_doc = search_both(r"24/48\s*Speed\s*Post\s*Document\s+(\d+(?:\.\d+)?)\s*%", full_layout, full_plain)
         if r_2448_doc:
-            pct = to_float(r_2448_doc.group(1)) / 100.0
-            disc_sp_inland_doc += round_whole((revs["rev_24_sp_doc"] + revs["rev_48_sp_doc"]) * pct)
+            disc_sp_inland_doc += round_whole((revs["rev_24_sp_doc"] + revs["rev_48_sp_doc"]) * (to_float(r_2448_doc.group(1)) / 100.0))
 
         r_24_spp = search_both(r"24\s*Speed\s*Post\s*Parcel(?:\s*Special)?\s+(\d+(?:\.\d+)?)\s*%", full_layout, full_plain)
         if r_24_spp:
-            pct = to_float(r_24_spp.group(1)) / 100.0
-            disc_sp_inland_parcel += round_whole((revs["rev_24_spp_parspl"] + revs["rev_24_sp_parcel"]) * pct)
+            disc_sp_inland_parcel += round_whole((revs["rev_24_spp_parspl"] + revs["rev_24_sp_parcel"]) * (to_float(r_24_spp.group(1)) / 100.0))
+
+        r_sp_doc = search_both(r"SP[_\s]+Inland[_\s]+Doc(?:ument)?\s+(\d+(?:\.\d+)?)\s*%", full_layout, full_plain)
+        if r_sp_doc:
+            disc_sp_inland_doc += round_whole(revs["rev_sp_inland_doc"] * (to_float(r_sp_doc.group(1)) / 100.0))
+
+        r_sp_pcl = search_both(r"(?:SP[_\s]+Inland|Speed\s*Post)[_\s]+Parcel\s+(\d+(?:\.\d+)?)\s*%", full_layout, full_plain)
+        if r_sp_pcl:
+            disc_sp_inland_parcel += round_whole(revs["rev_sp_inland_parcel"] * (to_float(r_sp_pcl.group(1)) / 100.0))
 
         r_bp = search_both(r"Business\s*Parcel\s+(\d+(?:\.\d+)?)\s*%", full_layout, full_plain)
         if r_bp:
-            pct = to_float(r_bp.group(1)) / 100.0
-            disc_business_parcel += round_whole(revs["rev_business_parcel"] * pct)
+            disc_business_parcel += round_whole(revs["rev_business_parcel"] * (to_float(r_bp.group(1)) / 100.0))
 
-    # Final safety fallback if PDF has Total Discount applicable > 0
     calc_disc_sum = disc_business_parcel + disc_sp_inland_doc + disc_sp_inland_parcel
     target_disc = round_whole(total_discount_pdf)
     if calc_disc_sum == 0 and target_disc > 0:
@@ -1036,7 +1032,7 @@ def admin_create_user(
     username: str = Form(...),
     full_name: str = Form(...),
     role: str = Form(...),
-    password: str = Form(...),
+    password: str = Form("Dop@1234"),
     user: dict = Depends(require_superadmin),
 ):
     uname = username.strip()
@@ -1044,7 +1040,8 @@ def admin_create_user(
         raise HTTPException(status_code=400, detail="Username must be at least 3 characters without spaces")
     if role not in ("supervisor", "operator"):
         raise HTTPException(status_code=400, detail="Role must be supervisor or operator")
-    if len(password) < 6:
+    pwd = password.strip() if password and password.strip() else "Dop@1234"
+    if len(pwd) < 6:
         raise HTTPException(status_code=400, detail="Password must be at least 6 characters")
 
     conn = get_db()
@@ -1062,22 +1059,23 @@ def admin_create_user(
             cur.execute(
                 """INSERT INTO users (username, password_hash, role, full_name, office_id, is_active)
                    VALUES (%s, %s, %s, %s, %s, 1)""",
-                (uname, hash_password(password), role, full_name.strip(), office_id),
+                (uname, hash_password(pwd), role, full_name.strip(), office_id),
             )
         log_audit(conn, "USER_CREATE", user, f"Created {role} '{uname}' for {off['office_name']} ({office_id})", office_id="SYSTEM")
         conn.commit()
     finally:
         conn.close()
-    return {"message": f"User '{uname}' ({role}) created for {off['office_name']}."}
+    return {"message": f"User '{uname}' ({role}) created for {off['office_name']} with password '{pwd}'."}
 
 
 @app.post("/api/admin/users/{user_id}/reset-password")
 def admin_reset_password(
     user_id: int,
-    new_password: str = Form(...),
+    new_password: str = Form("Dop@1234"),
     user: dict = Depends(require_superadmin),
 ):
-    if len(new_password) < 6:
+    pwd = new_password.strip() if new_password and new_password.strip() else "Dop@1234"
+    if len(pwd) < 6:
         raise HTTPException(status_code=400, detail="Password must be at least 6 characters")
     conn = get_db()
     try:
@@ -1086,12 +1084,12 @@ def admin_reset_password(
             target = cur.fetchone()
             if not target:
                 raise HTTPException(status_code=404, detail="Office user not found")
-            cur.execute("UPDATE users SET password_hash = %s WHERE id = %s", (hash_password(new_password), user_id))
+            cur.execute("UPDATE users SET password_hash = %s WHERE id = %s", (hash_password(pwd), user_id))
         log_audit(conn, "ADMIN_PASSWORD_RESET", user, f"Reset password for {target['username']} ({target['office_id']})", office_id="SYSTEM")
         conn.commit()
     finally:
         conn.close()
-    return {"message": f"Password updated for '{target['username']}'."}
+    return {"message": f"Password updated to '{pwd}' for '{target['username']}'."}
 
 
 @app.post("/api/admin/users/{user_id}/toggle")
