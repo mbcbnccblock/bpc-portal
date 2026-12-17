@@ -15,6 +15,7 @@ from fastapi.staticfiles import StaticFiles
 from itsdangerous import BadSignature, URLSafeTimedSerializer
 from openpyxl import Workbook, load_workbook
 from openpyxl.styles import Font, PatternFill
+from openpyxl.worksheet.datavalidation import DataValidation
 from pypdf import PdfReader
 
 APP_SECRET = os.environ.get("APP_SECRET", "change-this-secret-key-in-production")
@@ -111,6 +112,49 @@ MAIL_TYPE_LABELS = {
     "rev_parcel": "PARCEL",
     "rev_sp_inland_doc": "SP INLAND DOC",
     "rev_sp_inland_parcel": "SP INLAND PARCEL",
+}
+
+# Full A-Z Pivot Column Definitions
+PIVOT_COLUMNS = [
+    ("month_name", "Month"),
+    ("customer_name", "Customer Name"),
+    ("category", "Category"),
+    ("customer_id", "Customer ID"),
+    ("contract_id", "Contract ID"),
+    ("account_type", "Type"),
+    ("invoice_number", "Invoice Number"),
+    ("invoice_count", "Invoices"),
+    ("articles", "Articles"),
+    ("total_amount", "Amount (Rs.)"),
+    ("base_tariff", "Base Tariff (Rs.)"),
+    ("rev_24_sp_doc", "24 SPEEDPOST DOC"),
+    ("rev_24_sp_parcel", "24 SPEEDPOST PARCEL"),
+    ("rev_24_spp_parspl", "24 SPP PARSPL"),
+    ("rev_48_sp_doc", "48 SPEEDPOST DOC"),
+    ("rev_business_parcel", "BUSINESS PARCEL"),
+    ("rev_fgn_air_parcel", "FGN AIR PARCEL"),
+    ("rev_fgn_sp_doc", "FGN SP DOCUMENT"),
+    ("rev_fgn_sp_merch", "FGN SP MERCHANDISE"),
+    ("rev_parcel", "PARCEL"),
+    ("rev_sp_inland_doc", "SP INLAND DOC"),
+    ("rev_sp_inland_parcel", "SP INLAND PARCEL"),
+    ("cgst", "CGST"),
+    ("sgst", "SGST"),
+    ("igst", "IGST"),
+    ("total_gst", "Total GST"),
+    ("disc_business_parcel", "DISC BUSINESS PARCEL"),
+    ("disc_sp_inland_doc", "DISC SP INLAND DOC"),
+    ("disc_sp_inland_parcel", "DISC SP INLAND PARCEL"),
+    ("total_discount", "Total Discount"),
+]
+PIVOT_COL_LABELS = dict(PIVOT_COLUMNS)
+NUMERIC_PIVOT_COLS = {
+    "invoice_count", "articles", "total_amount", "base_tariff",
+    "rev_24_sp_doc", "rev_24_sp_parcel", "rev_24_spp_parspl", "rev_48_sp_doc",
+    "rev_business_parcel", "rev_fgn_air_parcel", "rev_fgn_sp_doc", "rev_fgn_sp_merch",
+    "rev_parcel", "rev_sp_inland_doc", "rev_sp_inland_parcel",
+    "cgst", "sgst", "igst", "total_gst",
+    "disc_business_parcel", "disc_sp_inland_doc", "disc_sp_inland_parcel", "total_discount",
 }
 
 app = FastAPI(title="BPC Billing, BNPL Dues & Analytics Portal")
@@ -482,7 +526,7 @@ def parse_bpc_bill_pdf(pdf_bytes: bytes) -> dict:
     if not full_plain.strip() and not full_layout.strip():
         raise ValueError("No readable text found in PDF (scanned image PDF is not supported)")
 
-    # 1. Header fields (strip trailing right-column text if layout line merges columns)
+    # 1. Header fields
     cust_m = search_both(r"Customer\s*:\s*(\d+)\s*-\s*([^\n]+)", p1_plain, p1_layout)
     if not cust_m:
         cust_m = search_both(r"Customer\s*:\s*(\d+)\s*-\s*([^\n]+)", full_plain, full_layout)
@@ -492,12 +536,12 @@ def parse_bpc_bill_pdf(pdf_bytes: bytes) -> dict:
     customer_name = re.split(r"\bBilling\s+Office\b", cust_m.group(2), flags=re.IGNORECASE)[0]
     customer_name = re.sub(r"\s+", " ", customer_name).strip()
 
-    cont_m = search_both(r"Contract\s*Id\s*:\s*([A-Za-z0-9_-]+)", p1_plain, p1_layout)
+    cont_m = search_both(r"Contract\s*(?:Id|No\.?)\s*:\s*([A-Za-z0-9_-]+)", p1_plain, p1_layout)
     if not cont_m:
         raise ValueError("Contract Id not found in PDF")
     contract_id = cont_m.group(1).strip()
 
-    inv_m = search_both(r"Invoice\s*Number\s*:\s*([A-Za-z0-9_/-]+)", p1_plain, p1_layout)
+    inv_m = search_both(r"(?:Invoice|Bill)\s*(?:Number|No\.?)\s*:\s*([A-Za-z0-9_/-]+)", p1_plain, p1_layout)
     invoice_number = inv_m.group(1).strip() if inv_m else ""
 
     mon_m = search_both(r"Month\s*:\s*([A-Za-z]+)[\s-]+(\d{4})", p1_plain, p1_layout)
@@ -518,9 +562,15 @@ def parse_bpc_bill_pdf(pdf_bytes: bytes) -> dict:
         category = "SP"
     else:
         category = "R"
-    account_type = "BNPL" if "BNPL" in head_txt else "Advance"
 
-    # 3. Page 1 Summary Numbers (search layout first for aligned table rows, then plain)
+    if "ADVANCE COD" in head_txt:
+        account_type = "Advance COD"
+    elif "BNPL" in head_txt:
+        account_type = "BNPL"
+    else:
+        account_type = "Advance"
+
+    # 3. Page 1 Summary Numbers
     num_pat = r"[:\-]?\s*(?:Rs\.?|INR|₹)?\s*([\d,]+(?:\.\d{1,2})?)"
 
     disc_m = search_both(rf"Total\s+Discount\s+applicable\s*{num_pat}", p1_layout, p1_plain)
@@ -537,21 +587,21 @@ def parse_bpc_bill_pdf(pdf_bytes: bytes) -> dict:
     igst = to_float(igst_m.group(1)) if igst_m else 0.0
 
     payable_m = (
-        search_both(rf"Net\s+payable\s+amount\s*{num_pat}", p1_layout, p1_plain)
-        or search_both(rf"Total\s+payable\s+amount\s*{num_pat}", p1_layout, p1_plain)
-        or search_both(rf"Net\s+payable\s+amount\s*{num_pat}", full_layout, full_plain)
+        search_both(rf"(?:Net|Total)\s+payable\s+amount\s*{num_pat}", p1_layout, p1_plain)
+        or search_both(rf"Net\s+Amount\s+Payable\s*{num_pat}", p1_layout, p1_plain)
+        or search_both(rf"(?:Net|Total)\s+payable\s+amount\s*{num_pat}", full_layout, full_plain)
     )
     if payable_m:
         net_payable = to_float(payable_m.group(1))
     elif base_tariff > 0:
         net_payable = round(base_tariff + cgst + sgst + igst, 2)
     else:
-        raise ValueError("Net payable amount not found on Page 1")
+        net_payable = 0.0
 
     # Articles from Page 1 (1) + (2)
     articles_p1 = 0
     art_m = search_both(
-        r"\(1\)\s*\(2\)\s*\(3\)\s*\(4\)[\s\S]{0,60}?(\d+)\s+(\d+)\s+[\d,]+\.\d{2}\s+[\d,]+\.\d{2}",
+        r"\(1\)\s*\(2\)\s*\(3\)\s*\(4\)[\s\S]{0,80}?(\d+)\s+(\d+)\s+[\d,]+\.\d{2}\s+[\d,]+\.\d{2}",
         p1_layout,
         p1_plain,
     )
@@ -590,6 +640,13 @@ def parse_bpc_bill_pdf(pdf_bytes: bytes) -> dict:
 
     if base_tariff == 0 and net_payable > 0:
         base_tariff = round(net_payable - cgst - sgst - igst, 2)
+    if base_tariff == 0 and sum(revs.values()) > 0:
+        base_tariff = round(sum(revs.values()) - total_discount_pdf, 2)
+        if net_payable == 0:
+            net_payable = round(base_tariff + cgst + sgst + igst, 2)
+
+    if net_payable == 0 and articles == 0:
+        raise ValueError("Could not locate bill totals on Page 1")
 
     # 5. Product-wise Discount Calculation (Always rounded whole number)
     disc_business_parcel = 0.0
@@ -1446,7 +1503,7 @@ def delete_record(
         conn.commit()
     finally:
         conn.close()
-    return {"message": f"Billing Entry #{record_id} deleted successfully."}
+    return {"message": f"Billing Entry ({rec['customer_name']}) deleted successfully."}
 
 
 # ---------------- CUSTOMERS & BNPL PAYMENTS (OFFICE ISOLATED) ----------------
@@ -1521,27 +1578,38 @@ def download_payments_template(user: dict = Depends(require_office_user)):
 
     ws = wb.active
     ws.title = "BNPL Payments"
+    # Mandatory columns marked with * and Crimson Red header; Optional columns in Slate header
     headers = [
-        "Contract ID",
-        "Customer Name (Optional)",
-        "Payment Date (YYYY-MM-DD)",
-        "Amount",
-        "Payment Mode",
-        "Reference No",
-        "Invoice No",
-        "Remarks",
+        ("Contract ID *", True),
+        ("Customer Name (Optional)", False),
+        ("Payment Date (YYYY-MM-DD) *", True),
+        ("Amount *", True),
+        ("Payment Mode *", True),
+        ("Reference No (Optional)", False),
+        ("Invoice No (Optional)", False),
+        ("Remarks (Optional)", False),
     ]
-    ws.append(headers)
-    header_fill = PatternFill(start_color="B91C1C", end_color="B91C1C", fill_type="solid")
+    ws.append([h[0] for h in headers])
+    req_fill = PatternFill(start_color="B91C1C", end_color="B91C1C", fill_type="solid")
+    opt_fill = PatternFill(start_color="475569", end_color="475569", fill_type="solid")
     header_font = Font(color="FFFFFF", bold=True)
-    for col_idx in range(1, len(headers) + 1):
+    for col_idx, (_, is_req) in enumerate(headers, start=1):
         cell = ws.cell(row=1, column=col_idx)
-        cell.fill = header_fill
+        cell.fill = req_fill if is_req else opt_fill
         cell.font = header_font
 
-    widths = [20, 32, 26, 15, 18, 22, 18, 28]
+    widths = [22, 32, 28, 16, 20, 24, 22, 28]
     for i, w in enumerate(widths, start=1):
         ws.column_dimensions[chr(64 + i)].width = w
+
+    # Dropdown list for Payment Mode * column
+    dv = DataValidation(
+        type="list",
+        formula1='"NEFT/RTGS,Cheque,DD,Online/UPI,Cash,Adjustment"',
+        allow_blank=False,
+    )
+    ws.add_data_validation(dv)
+    dv.add("E2:E500")
 
     ws2 = wb.create_sheet("Active BNPL Customers")
     ws2.append(["Contract ID", "Customer ID", "Customer Name", "Category"])
@@ -1557,17 +1625,19 @@ def download_payments_template(user: dict = Depends(require_office_user)):
     ws3 = wb.create_sheet("Instructions")
     instructions = [
         [f"BNPL Payments Bulk Upload Instructions — {office_name}"],
-        ["1. Fill payment entries in the 'BNPL Payments' sheet starting from Row 2."],
-        ["2. Required columns: Contract ID, Payment Date, Amount, Payment Mode."],
-        ["3. Contract ID must match an existing customer of your office (check 'Active BNPL Customers' sheet)."],
-        ["4. Payment Date formats supported: YYYY-MM-DD (e.g., 2026-12-16), DD-MM-YYYY, or DD/MM/YYYY."],
-        ["5. Valid Payment Modes: NEFT/RTGS, Cheque, DD, Online/UPI, Cash, Adjustment."],
-        ["6. Do not rename or delete the Row 1 headers in 'BNPL Payments'."],
+        ["RED headers marked with * are MANDATORY: Contract ID *, Payment Date *, Amount *, Payment Mode *."],
+        ["SLATE headers marked (Optional) can be left blank."],
+        ["1. Fill payment entries in 'BNPL Payments' sheet starting from Row 2."],
+        ["2. Contract ID * must match an active customer (copy from 'Active BNPL Customers' sheet)."],
+        ["3. Payment Date * formats supported: YYYY-MM-DD (e.g., 2026-12-16), DD-MM-YYYY, or DD/MM/YYYY."],
+        ["4. Payment Mode * dropdown options: NEFT/RTGS, Cheque, DD, Online/UPI, Cash, Adjustment."],
+        ["5. Do not rename or delete Row 1 headers in 'BNPL Payments'."],
     ]
     for row in instructions:
         ws3.append(row)
     ws3.cell(row=1, column=1).font = Font(bold=True, size=12)
-    ws3.column_dimensions["A"].width = 85
+    ws3.cell(row=2, column=1).font = Font(bold=True, color="B91C1C")
+    ws3.column_dimensions["A"].width = 95
 
     buf = io.BytesIO()
     wb.save(buf)
@@ -1654,7 +1724,7 @@ async def upload_payments_excel(
             if not contract_id:
                 row_errs.append("Contract ID is missing")
             elif contract_id not in cust_map:
-                row_errs.append(f"Contract ID '{contract_id}' not found in your office customers")
+                row_errs.append(f"Contract ID '{contract_id}' not found in customers")
 
             parsed_date = parse_excel_date(raw_date)
             if not parsed_date:
@@ -1971,7 +2041,7 @@ def export_dues_report(
     )
 
 
-# ---------------- CUSTOM REPORT BUILDER (OFFICE ISOLATED) ----------------
+# ---------------- PIVOT-STYLE CUSTOM REPORT BUILDER (ALL A-Z COLUMNS) ----------------
 
 def compute_custom_report(
     conn,
@@ -1982,7 +2052,8 @@ def compute_custom_report(
     account_type: Optional[str] = None,
     customer_query: Optional[str] = None,
     mail_type: Optional[str] = None,
-    group_by: str = "customer",
+    group_by: str = "detailed",
+    only_billed: bool = False,
 ):
     where = ["office_id = %s", "is_deleted = 0", "financial_year = %s"]
     params = [office_id, financial_year]
@@ -2000,11 +2071,13 @@ def compute_custom_report(
         where.append("account_type = %s")
         params.append(account_type)
     if customer_query:
-        where.append("(customer_name ILIKE %s OR customer_id ILIKE %s OR contract_id ILIKE %s)")
+        where.append("(customer_name ILIKE %s OR customer_id ILIKE %s OR contract_id ILIKE %s OR COALESCE(invoice_number, '') ILIKE %s)")
         q = f"%{customer_query.strip()}%"
-        params.extend([q, q, q])
+        params.extend([q, q, q, q])
     if mail_type and mail_type in MAIL_TYPE_LABELS:
         where.append(f"{mail_type} > 0")
+    if only_billed:
+        where.append("(articles <> 0 OR amount <> 0)")
 
     where_sql = " AND ".join(where)
 
@@ -2015,7 +2088,7 @@ def compute_custom_report(
                 continue
             select_parts.append(
                 f"SELECT '{label}' AS group_label, '{col}' AS group_key, "
-                f"SUM(CASE WHEN {col} > 0 THEN articles ELSE 0 END) AS row_articles_hint, "
+                f"SUM(CASE WHEN {col} > 0 THEN articles ELSE 0 END) AS articles, "
                 f"ROUND(SUM({col})::NUMERIC, 2)::DOUBLE PRECISION AS revenue FROM monthly_records WHERE {where_sql}"
             )
         sql = " UNION ALL ".join(select_parts)
@@ -2024,6 +2097,43 @@ def compute_custom_report(
             rows = [dict(r) for r in cur.fetchall()]
         rows.sort(key=lambda x: x["revenue"] or 0, reverse=True)
         return rows
+
+    if group_by == "detailed":
+        mail_cols = ", ".join(MAIL_TYPE_LABELS.keys())
+        sql = f"""
+        SELECT
+            id::TEXT AS group_key,
+            customer_name AS group_label,
+            month_name,
+            customer_name,
+            COALESCE(category, '') AS category,
+            customer_id,
+            contract_id,
+            COALESCE(account_type, '') AS account_type,
+            COALESCE(invoice_number, '') AS invoice_number,
+            CASE
+                WHEN UPPER(TRIM(COALESCE(invoice_number, ''))) NOT IN ('', '-', '0', 'NA', 'N/A', 'NIL', 'NONE')
+                THEN 1 ELSE 0
+            END AS invoice_count,
+            articles,
+            ROUND(amount::NUMERIC, 2)::DOUBLE PRECISION AS total_amount,
+            ROUND(base_tariff::NUMERIC, 2)::DOUBLE PRECISION AS base_tariff,
+            ROUND(cgst::NUMERIC, 2)::DOUBLE PRECISION AS cgst,
+            ROUND(sgst::NUMERIC, 2)::DOUBLE PRECISION AS sgst,
+            ROUND(igst::NUMERIC, 2)::DOUBLE PRECISION AS igst,
+            ROUND((cgst + sgst + igst)::NUMERIC, 2)::DOUBLE PRECISION AS total_gst,
+            ROUND(disc_business_parcel::NUMERIC, 2)::DOUBLE PRECISION AS disc_business_parcel,
+            ROUND(disc_sp_inland_doc::NUMERIC, 2)::DOUBLE PRECISION AS disc_sp_inland_doc,
+            ROUND(disc_sp_inland_parcel::NUMERIC, 2)::DOUBLE PRECISION AS disc_sp_inland_parcel,
+            ROUND((disc_business_parcel + disc_sp_inland_doc + disc_sp_inland_parcel)::NUMERIC, 2)::DOUBLE PRECISION AS total_discount,
+            {mail_cols}
+        FROM monthly_records
+        WHERE {where_sql}
+        ORDER BY month_order ASC, customer_name ASC, id ASC
+        """
+        with conn.cursor() as cur:
+            cur.execute(sql, params)
+            return [dict(r) for r in cur.fetchall()]
 
     group_map = {
         "customer": ("customer_id", "MAX(customer_name)"),
@@ -2039,6 +2149,13 @@ def compute_custom_report(
     SELECT
         {g_col} AS group_key,
         {g_label} AS group_label,
+        COALESCE(STRING_AGG(DISTINCT month_name, ', '), '') AS month_name,
+        MAX(customer_name) AS customer_name,
+        COALESCE(STRING_AGG(DISTINCT NULLIF(TRIM(category), ''), ', '), '') AS category,
+        COALESCE(STRING_AGG(DISTINCT NULLIF(TRIM(customer_id), ''), ', '), '') AS customer_id,
+        COALESCE(STRING_AGG(DISTINCT NULLIF(TRIM(contract_id), ''), ', '), '') AS contract_id,
+        COALESCE(STRING_AGG(DISTINCT NULLIF(TRIM(account_type), ''), ', '), '') AS account_type,
+        COALESCE(STRING_AGG(DISTINCT NULLIF(TRIM(invoice_number), ''), ', '), '') AS invoice_number,
         COUNT(CASE
             WHEN UPPER(TRIM(COALESCE(invoice_number, ''))) NOT IN ('', '-', '0', 'NA', 'N/A', 'NIL', 'NONE')
             THEN 1
@@ -2046,7 +2163,13 @@ def compute_custom_report(
         SUM(articles) AS articles,
         ROUND(SUM(amount)::NUMERIC, 2)::DOUBLE PRECISION AS total_amount,
         ROUND(SUM(base_tariff)::NUMERIC, 2)::DOUBLE PRECISION AS base_tariff,
+        ROUND(SUM(cgst)::NUMERIC, 2)::DOUBLE PRECISION AS cgst,
+        ROUND(SUM(sgst)::NUMERIC, 2)::DOUBLE PRECISION AS sgst,
+        ROUND(SUM(igst)::NUMERIC, 2)::DOUBLE PRECISION AS igst,
         ROUND(SUM(cgst + sgst + igst)::NUMERIC, 2)::DOUBLE PRECISION AS total_gst,
+        ROUND(SUM(disc_business_parcel)::NUMERIC, 2)::DOUBLE PRECISION AS disc_business_parcel,
+        ROUND(SUM(disc_sp_inland_doc)::NUMERIC, 2)::DOUBLE PRECISION AS disc_sp_inland_doc,
+        ROUND(SUM(disc_sp_inland_parcel)::NUMERIC, 2)::DOUBLE PRECISION AS disc_sp_inland_parcel,
         ROUND(SUM(disc_business_parcel + disc_sp_inland_doc + disc_sp_inland_parcel)::NUMERIC, 2)::DOUBLE PRECISION AS total_discount,
         {mail_sums}
     FROM monthly_records
@@ -2067,17 +2190,22 @@ def get_custom_report(
     account_type: Optional[str] = None,
     customer_query: Optional[str] = None,
     mail_type: Optional[str] = None,
-    group_by: str = "customer",
+    group_by: str = "detailed",
+    only_billed: bool = False,
     user: dict = Depends(require_office_user),
 ):
     conn = get_db()
     try:
         rows = compute_custom_report(
-            conn, user["office_id"], financial_year, months, category, account_type, customer_query, mail_type, group_by
+            conn, user["office_id"], financial_year, months, category, account_type, customer_query, mail_type, group_by, only_billed
         )
     finally:
         conn.close()
-    return {"group_by": group_by, "mail_type_labels": MAIL_TYPE_LABELS, "rows": rows}
+    return {
+        "group_by": group_by,
+        "pivot_columns": [{"key": k, "label": v, "numeric": k in NUMERIC_PIVOT_COLS} for k, v in PIVOT_COLUMNS],
+        "rows": rows,
+    }
 
 
 @app.get("/api/reports/custom/export")
@@ -2088,34 +2216,69 @@ def export_custom_report(
     account_type: Optional[str] = None,
     customer_query: Optional[str] = None,
     mail_type: Optional[str] = None,
-    group_by: str = "customer",
+    group_by: str = "detailed",
+    only_billed: bool = False,
+    columns: Optional[str] = None,
     user: dict = Depends(require_office_user),
 ):
     conn = get_db()
     try:
         rows = compute_custom_report(
-            conn, user["office_id"], financial_year, months, category, account_type, customer_query, mail_type, group_by
+            conn, user["office_id"], financial_year, months, category, account_type, customer_query, mail_type, group_by, only_billed
         )
     finally:
         conn.close()
 
     wb = Workbook()
     ws = wb.active
-    ws.title = "Custom Report"
+    ws.title = "Custom Pivot Report"
+
+    header_fill = PatternFill(start_color="B91C1C", end_color="B91C1C", fill_type="solid")
+    header_font = Font(color="FFFFFF", bold=True)
+    total_font = Font(bold=True)
 
     if group_by == "mail_type":
-        ws.append(["Mail Type", "Base Revenue"])
+        ws.append(["Mail Type", "Articles Hint", "Base Revenue (Rs.)"])
+        for c_i in range(1, 4):
+            ws.cell(row=1, column=c_i).fill = header_fill
+            ws.cell(row=1, column=c_i).font = header_font
         for r in rows:
-            ws.append([r["group_label"], r["revenue"]])
+            ws.append([r["group_label"], r.get("articles", 0), r["revenue"]])
+        ws.append(["GRAND TOTAL", sum(r.get("articles") or 0 for r in rows), round(sum(r["revenue"] or 0 for r in rows), 2)])
+        for c_i in range(1, 4):
+            ws.cell(row=ws.max_row, column=c_i).font = total_font
     else:
-        headers = ["Group", "Key", "Invoices", "Articles", "Total Amount", "Base Tariff", "Total GST", "Total Discount"] + list(MAIL_TYPE_LABELS.values())
+        all_keys = [k for k, _ in PIVOT_COLUMNS]
+        if columns:
+            req_cols = [c.strip() for c in columns.split(",") if c.strip() in PIVOT_COL_LABELS]
+            selected_keys = req_cols if req_cols else all_keys
+        else:
+            selected_keys = all_keys
+
+        # Include Group Label if grouped by something other than detailed/customer
+        include_group_label = group_by in ("month", "category", "account_type", "contract") and "customer_name" not in selected_keys
+        headers = (["Group"] if include_group_label else []) + [PIVOT_COL_LABELS[k] for k in selected_keys]
         ws.append(headers)
+        for c_i in range(1, len(headers) + 1):
+            ws.cell(row=1, column=c_i).fill = header_fill
+            ws.cell(row=1, column=c_i).font = header_font
+
         for r in rows:
-            ws.append([
-                r["group_label"], r["group_key"], r["invoice_count"], r["articles"],
-                r["total_amount"], r["base_tariff"], r["total_gst"], r["total_discount"],
-                *[r[c] for c in MAIL_TYPE_LABELS.keys()]
-            ])
+            row_vals = ([r["group_label"]] if include_group_label else []) + [r.get(k, 0 if k in NUMERIC_PIVOT_COLS else "") for k in selected_keys]
+            ws.append(row_vals)
+
+        # Grand Total Row
+        total_row = (["GRAND TOTAL"] if include_group_label else [])
+        for idx, k in enumerate(selected_keys):
+            if idx == 0 and not include_group_label:
+                total_row.append("GRAND TOTAL")
+            elif k in NUMERIC_PIVOT_COLS:
+                total_row.append(round(sum(float(r.get(k) or 0) for r in rows), 2))
+            else:
+                total_row.append("")
+        ws.append(total_row)
+        for c_i in range(1, len(headers) + 1):
+            ws.cell(row=ws.max_row, column=c_i).font = total_font
 
     buf = io.BytesIO()
     wb.save(buf)
@@ -2123,7 +2286,7 @@ def export_custom_report(
     return StreamingResponse(
         buf,
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        headers={"Content-Disposition": f"attachment; filename=Custom_Report_{financial_year}_{group_by}.xlsx"},
+        headers={"Content-Disposition": f"attachment; filename=Pivot_Report_{financial_year}_{group_by}.xlsx"},
     )
 
 
