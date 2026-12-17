@@ -680,7 +680,7 @@ def parse_bpc_bill_pdf(pdf_bytes: bytes) -> dict:
         if art_m:
             articles_p1 = int(art_m.group(1)) + int(art_m.group(2))
 
-    # 4. Product-wise Revenue across ALL PDF tables
+    # 4. Product-wise Revenue & Discount Rates across ALL PDF tables
     revs = {col: 0.0 for col in MAIL_TYPE_LABELS.keys()}
     articles_detail = 0
     discount_rates = []
@@ -688,6 +688,13 @@ def parse_bpc_bill_pdf(pdf_bytes: bytes) -> dict:
     for tbl in all_tables:
         for row in tbl:
             clean_cells = [_clean_cell(c) for c in row]
+
+            # Check Discount Rate row FIRST (must come before PDF_PRODUCT_TO_DB check!)
+            non_empty = [c for c in clean_cells if c]
+            if len(non_empty) >= 2 and re.fullmatch(r"\d+(?:\.\d+)?\s*%", non_empty[-1]):
+                pct_val = to_float(non_empty[-1].replace("%", "")) / 100.0
+                discount_rates.append((" ".join(non_empty[:-1]).lower(), pct_val))
+                continue
 
             matched_prod = None
             matched_idx = -1
@@ -709,11 +716,6 @@ def parse_bpc_bill_pdf(pdf_bytes: bytes) -> dict:
                     revs[matched_prod] = round(revs[matched_prod] + r_tariff, 2)
                     articles_detail += r_art
                 continue
-
-            non_empty = [c for c in clean_cells if c]
-            if len(non_empty) >= 2 and re.fullmatch(r"\d+(?:\.\d+)?\s*%", non_empty[-1]):
-                pct_val = to_float(non_empty[-1].replace("%", "")) / 100.0
-                discount_rates.append((" ".join(non_empty[:-1]).lower(), pct_val))
 
     if sum(revs.values()) == 0:
         prod_keys_regex = "|".join(sorted(PDF_PRODUCT_TO_DB.keys(), key=len, reverse=True))
@@ -752,7 +754,6 @@ def parse_bpc_bill_pdf(pdf_bytes: bytes) -> dict:
         raise ValueError("Could not locate bill totals on Page 1")
 
     # 5. Product-wise Discount Calculation (Always ROUND to whole number)
-    # Handles spaces or underscores (e.g. "SP_INLAND_DOC", "Speed Post Parcel", "24 Speed Post Parcel Special")
     disc_business_parcel = 0.0
     disc_sp_inland_doc = 0.0
     disc_sp_inland_parcel = 0.0
