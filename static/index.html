@@ -7,43 +7,46 @@
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23b91c1c'/%3E%3Crect x='10' y='13' width='44' height='5' rx='2.5' fill='%23facc15'/%3E%3Crect x='10' y='22' width='44' height='29' rx='4' fill='%23ffffff'/%3E%3Cpath d='M12 24 L32 39 L52 24' fill='none' stroke='%23b91c1c' stroke-width='3.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E" />
   <script src="https://cdn.tailwindcss.com"></script>
 </head>
-<body class="bg-slate-100 text-slate-800 min-h-screen">
+<body class="bg-slate-50 text-slate-800 min-h-screen antialiased">
 
-<!-- LOGIN MODAL (Zero Multi-Office Hints) -->
-<div id="loginView" class="min-h-screen flex items-center justify-center p-4">
-  <div class="bg-white rounded-xl shadow-lg p-8 w-full max-w-md">
-    <div class="flex items-center gap-3 mb-6">
-      <div class="bg-red-700 p-2 rounded-xl shadow-sm shrink-0">
-        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 36 36" class="w-8 h-8">
-          <rect x="3" y="5" width="30" height="4" rx="2" fill="#facc15"/>
-          <rect x="3" y="12" width="30" height="19" rx="3" fill="#ffffff"/>
-          <path d="M5 14 L18 23.5 L31 14" fill="none" stroke="#b91c1c" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
-        </svg>
+<!-- LOGIN SCREEN -->
+<div id="loginView" class="min-h-screen bg-gradient-to-br from-slate-100 via-red-50/60 to-amber-50/60 flex items-center justify-center p-4">
+  <div class="bg-white rounded-2xl shadow-xl border border-slate-200/80 overflow-hidden w-full max-w-md">
+    <div class="h-2 bg-gradient-to-r from-red-700 via-red-600 to-amber-400"></div>
+    <div class="p-8">
+      <div class="flex items-center gap-3.5 mb-7">
+        <div class="bg-gradient-to-br from-red-700 to-red-800 p-2.5 rounded-xl shadow-md shrink-0">
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 36 36" class="w-8 h-8">
+            <rect x="3" y="5" width="30" height="4" rx="2" fill="#facc15"/>
+            <rect x="3" y="12" width="30" height="19" rx="3" fill="#ffffff"/>
+            <path d="M5 14 L18 23.5 L31 14" fill="none" stroke="#b91c1c" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+        </div>
+        <div>
+          <h1 class="text-xl font-bold text-slate-900 leading-tight">BPC Billing & BNPL Portal</h1>
+          <p class="text-xs text-slate-500 mt-0.5">Monthly Billing, BNPL Dues & Analytics</p>
+        </div>
       </div>
-      <div>
-        <h1 class="text-xl font-bold text-red-700 leading-tight">BPC Billing & BNPL Portal</h1>
-        <p class="text-xs text-slate-500">Monthly Billing, BNPL Payments & FY Reports</p>
-      </div>
+      <form id="loginForm" class="space-y-4">
+        <div>
+          <label class="block text-xs font-semibold uppercase tracking-wide text-slate-600 mb-1.5">Username</label>
+          <input id="loginUser" type="text" required class="w-full border border-slate-300 rounded-xl px-3.5 py-2.5 text-sm focus:ring-2 focus:ring-red-600 focus:border-red-600 focus:outline-none transition" placeholder="Enter username" />
+        </div>
+        <div>
+          <label class="block text-xs font-semibold uppercase tracking-wide text-slate-600 mb-1.5">Password</label>
+          <input id="loginPass" type="password" required class="w-full border border-slate-300 rounded-xl px-3.5 py-2.5 text-sm focus:ring-2 focus:ring-red-600 focus:border-red-600 focus:outline-none transition" placeholder="••••••••" />
+        </div>
+        <button class="w-full bg-gradient-to-r from-red-700 to-red-800 hover:from-red-800 hover:to-red-900 text-white font-semibold py-2.5 rounded-xl shadow-md shadow-red-700/20 transition">Sign In</button>
+        <p id="loginErr" class="text-red-600 text-sm text-center font-medium hidden"></p>
+      </form>
     </div>
-    <form id="loginForm" class="space-y-4">
-      <div>
-        <label class="block text-sm font-medium mb-1">Username</label>
-        <input id="loginUser" type="text" required class="w-full border rounded-lg px-3 py-2" placeholder="Enter username" />
-      </div>
-      <div>
-        <label class="block text-sm font-medium mb-1">Password</label>
-        <input id="loginPass" type="password" required class="w-full border rounded-lg px-3 py-2" placeholder="••••••••" />
-      </div>
-      <button class="w-full bg-red-700 hover:bg-red-800 text-white font-semibold py-2.5 rounded-lg">Login</button>
-      <p id="loginErr" class="text-red-600 text-sm hidden"></p>
-    </form>
   </div>
 </div>
 
-<!-- SUPER ADMIN PORTAL (Only visible when superadmin logs in) -->
+<!-- SUPER ADMIN PORTAL (Hidden unless superadmin logs in) -->
 <div id="superAdminView" class="hidden">
-  <header class="bg-slate-900 text-white shadow">
-    <div class="max-w-7xl mx-auto px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+  <header class="bg-slate-900 text-white shadow-md">
+    <div class="max-w-7xl mx-auto px-4 py-3.5 flex flex-wrap items-center justify-between gap-3">
       <div class="flex items-center gap-3">
         <div class="bg-red-700 p-1.5 rounded-lg shrink-0">
           <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 36 36" class="w-7 h-7">
@@ -58,92 +61,92 @@
         </div>
       </div>
       <div class="flex items-center gap-2">
-        <button onclick="openChangePwdModal()" class="bg-slate-700 hover:bg-slate-600 text-xs px-3 py-1.5 rounded">Change Password</button>
-        <button onclick="logout()" class="bg-red-700 hover:bg-red-800 text-xs px-3 py-1.5 rounded">Logout</button>
+        <button onclick="openChangePwdModal()" class="bg-slate-700 hover:bg-slate-600 text-xs px-3 py-1.5 rounded-lg">Change Password</button>
+        <button onclick="logout()" class="bg-red-700 hover:bg-red-800 text-xs px-3 py-1.5 rounded-lg">Logout</button>
       </div>
     </div>
   </header>
 
-  <main class="max-w-7xl mx-auto p-4 space-y-6">
+  <main class="max-w-7xl mx-auto p-4 sm:p-6 space-y-6">
     <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
-      <div class="bg-white rounded-xl shadow p-5">
+      <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-5">
         <h2 class="font-semibold text-lg mb-3">1. Add New Office</h2>
         <form id="saOfficeForm" class="space-y-3">
           <div>
             <label class="block text-xs font-medium mb-1">Office Name</label>
-            <input id="saOffName" type="text" required placeholder="e.g. Kolkata BPC" class="w-full border rounded px-3 py-2 text-sm" />
+            <input id="saOffName" type="text" required placeholder="e.g. Kolkata BPC" class="w-full border rounded-lg px-3 py-2 text-sm" />
           </div>
           <div>
-            <label class="block text-xs font-medium mb-1">Office Code (Optional — auto-generated if blank)</label>
-            <input id="saOffCode" type="text" placeholder="e.g. KOLKATA_BPC" class="w-full border rounded px-3 py-2 text-sm uppercase" />
+            <label class="block text-xs font-medium mb-1">Office Code (Optional)</label>
+            <input id="saOffCode" type="text" placeholder="e.g. KOLKATA_BPC" class="w-full border rounded-lg px-3 py-2 text-sm uppercase" />
           </div>
-          <button class="bg-red-700 hover:bg-red-800 text-white font-semibold py-2 px-4 rounded text-sm">Create Office</button>
+          <button class="bg-red-700 hover:bg-red-800 text-white font-semibold py-2 px-4 rounded-lg text-sm">Create Office</button>
           <p id="saOffMsg" class="text-xs"></p>
         </form>
       </div>
 
-      <div class="bg-white rounded-xl shadow p-5">
-        <h2 class="font-semibold text-lg mb-3">2. Create Office User (Supervisor / Operator)</h2>
+      <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-5">
+        <h2 class="font-semibold text-lg mb-3">2. Create Office User</h2>
         <form id="saUserForm" class="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div class="sm:col-span-2">
             <label class="block text-xs font-medium mb-1">Select Office</label>
-            <select id="saUserOffice" required class="w-full border rounded px-3 py-2 text-sm"></select>
+            <select id="saUserOffice" required class="w-full border rounded-lg px-3 py-2 text-sm"></select>
           </div>
           <div>
-            <label class="block text-xs font-medium mb-1">Username (Unique)</label>
-            <input id="saUsername" type="text" required placeholder="e.g. kol_supervisor" class="w-full border rounded px-3 py-2 text-sm" />
+            <label class="block text-xs font-medium mb-1">Username</label>
+            <input id="saUsername" type="text" required placeholder="e.g. kol_supervisor" class="w-full border rounded-lg px-3 py-2 text-sm" />
           </div>
           <div>
             <label class="block text-xs font-medium mb-1">Role</label>
-            <select id="saUserRole" class="w-full border rounded px-3 py-2 text-sm">
+            <select id="saUserRole" class="w-full border rounded-lg px-3 py-2 text-sm">
               <option value="supervisor">Supervisor</option>
               <option value="operator">Operator</option>
             </select>
           </div>
           <div>
             <label class="block text-xs font-medium mb-1">Full Name / Designation</label>
-            <input id="saUserFull" type="text" required placeholder="e.g. Supervisor Kolkata BPC" class="w-full border rounded px-3 py-2 text-sm" />
+            <input id="saUserFull" type="text" required placeholder="e.g. Supervisor Kolkata BPC" class="w-full border rounded-lg px-3 py-2 text-sm" />
           </div>
           <div>
             <label class="block text-xs font-medium mb-1">Password (min 6 chars)</label>
-            <input id="saUserPass" type="password" minlength="6" required class="w-full border rounded px-3 py-2 text-sm" />
+            <input id="saUserPass" type="password" minlength="6" required class="w-full border rounded-lg px-3 py-2 text-sm" />
           </div>
           <div class="sm:col-span-2">
-            <button class="bg-slate-900 hover:bg-slate-800 text-white font-semibold py-2 px-4 rounded text-sm">Create User</button>
+            <button class="bg-slate-900 hover:bg-slate-800 text-white font-semibold py-2 px-4 rounded-lg text-sm">Create User</button>
             <p id="saUserMsg" class="text-xs mt-2"></p>
           </div>
         </form>
       </div>
     </div>
 
-    <div class="bg-white rounded-xl shadow p-5">
+    <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-5">
       <h2 class="font-semibold text-lg mb-3">Registered Offices</h2>
       <div class="overflow-x-auto">
         <table class="w-full text-xs sm:text-sm text-left">
-          <thead class="bg-slate-50 border-b">
+          <thead class="bg-slate-100 text-slate-600 uppercase text-[11px]">
             <tr>
-              <th class="p-2">Office Code</th><th class="p-2">Office Name</th>
-              <th class="p-2 text-right">Users</th><th class="p-2 text-right">Customers</th>
-              <th class="p-2 text-right">Active Entries</th><th class="p-2">Status</th>
-              <th class="p-2">Created</th><th class="p-2">Actions</th>
+              <th class="p-2.5">Office Code</th><th class="p-2.5">Office Name</th>
+              <th class="p-2.5 text-right">Users</th><th class="p-2.5 text-right">Customers</th>
+              <th class="p-2.5 text-right">Active Entries</th><th class="p-2.5">Status</th>
+              <th class="p-2.5">Created</th><th class="p-2.5">Actions</th>
             </tr>
           </thead>
-          <tbody id="saOfficeTable"></tbody>
+          <tbody id="saOfficeTable" class="divide-y divide-slate-100"></tbody>
         </table>
       </div>
     </div>
 
-    <div class="bg-white rounded-xl shadow p-5">
+    <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-5">
       <h2 class="font-semibold text-lg mb-3">Office Users</h2>
       <div class="overflow-x-auto">
         <table class="w-full text-xs sm:text-sm text-left">
-          <thead class="bg-slate-50 border-b">
+          <thead class="bg-slate-100 text-slate-600 uppercase text-[11px]">
             <tr>
-              <th class="p-2">Office</th><th class="p-2">Username</th><th class="p-2">Full Name</th>
-              <th class="p-2">Role</th><th class="p-2">Status</th><th class="p-2">Actions</th>
+              <th class="p-2.5">Office</th><th class="p-2.5">Username</th><th class="p-2.5">Full Name</th>
+              <th class="p-2.5">Role</th><th class="p-2.5">Status</th><th class="p-2.5">Actions</th>
             </tr>
           </thead>
-          <tbody id="saUserTable"></tbody>
+          <tbody id="saUserTable" class="divide-y divide-slate-100"></tbody>
         </table>
       </div>
     </div>
@@ -151,8 +154,8 @@
 </div>
 
 <!-- EDIT OFFICE MODAL -->
-<div id="saEditOfficeModal" class="hidden fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-50">
-  <div class="bg-white rounded-xl shadow-xl p-6 w-full max-w-md">
+<div id="saEditOfficeModal" class="hidden fixed inset-0 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4 z-50">
+  <div class="bg-white rounded-2xl shadow-xl p-6 w-full max-w-md">
     <div class="flex items-center justify-between mb-4">
       <h3 class="text-lg font-bold text-slate-800">Edit Office Code / Name</h3>
       <button type="button" onclick="closeEditOfficeModal()" class="text-slate-400 hover:text-slate-700 text-xl leading-none">&times;</button>
@@ -169,117 +172,153 @@
       <p class="text-xs text-slate-500">All existing users, customers, bills & payments of this office will automatically migrate to the new Office Code.</p>
       <p id="eoErr" class="text-xs text-red-600 font-medium hidden"></p>
       <div class="flex justify-end gap-2 pt-2">
-        <button type="button" onclick="closeEditOfficeModal()" class="px-3 py-2 text-xs rounded border hover:bg-slate-100">Cancel</button>
-        <button type="submit" class="bg-slate-900 hover:bg-slate-800 text-white px-4 py-2 rounded text-xs font-semibold">Save Changes</button>
+        <button type="button" onclick="closeEditOfficeModal()" class="px-3 py-2 text-xs rounded-lg border hover:bg-slate-100">Cancel</button>
+        <button type="submit" class="bg-slate-900 hover:bg-slate-800 text-white px-4 py-2 rounded-lg text-xs font-semibold">Save Changes</button>
       </div>
     </form>
   </div>
 </div>
 
-<!-- MAIN OFFICE APP -->
+<!-- MAIN OFFICE PORTAL -->
 <div id="appView" class="hidden">
-  <header class="bg-red-700 text-white shadow">
+  <header class="bg-gradient-to-r from-red-800 via-red-700 to-red-800 text-white shadow-md">
     <div class="max-w-7xl mx-auto px-4 py-3 flex flex-wrap items-center justify-between gap-3">
       <div class="flex items-center gap-3">
-        <div class="bg-white/15 border border-yellow-400/60 p-1.5 rounded-lg shrink-0">
+        <div class="bg-white/15 border border-yellow-400/70 p-1.5 rounded-xl shadow-sm shrink-0">
           <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 36 36" class="w-7 h-7">
             <rect x="3" y="5" width="30" height="4" rx="2" fill="#facc15"/>
             <rect x="3" y="12" width="30" height="19" rx="3" fill="#ffffff"/>
             <path d="M5 14 L18 23.5 L31 14" fill="none" stroke="#b91c1c" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
           </svg>
         </div>
-        <div class="flex flex-wrap items-center gap-2">
-          <span id="officeHeaderTitle" class="font-bold text-lg">BPC Revenue & BNPL Management</span>
-          <span id="userBadge" class="text-xs bg-red-900 px-2.5 py-1 rounded-full"></span>
+        <div>
+          <span id="officeHeaderTitle" class="font-bold text-base sm:text-lg tracking-tight block leading-snug">BPC Revenue & BNPL Management</span>
+          <span id="userBadge" class="inline-block text-[11px] bg-black/25 border border-white/15 px-2.5 py-0.5 rounded-full text-amber-200"></span>
         </div>
       </div>
-      <div class="flex items-center gap-2 sm:gap-3">
-        <select id="globalFY" class="text-slate-900 rounded px-2.5 py-1 text-sm font-semibold">
-          <option value="2024-25">FY 2024-25</option>
-          <option value="2025-26">FY 2025-26</option>
-          <option value="2026-27" selected>FY 2026-27</option>
-        </select>
-        <button onclick="openChangePwdModal()" class="bg-red-800 hover:bg-red-900 border border-red-500 text-xs px-3 py-1.5 rounded">Change Password</button>
-        <button onclick="logout()" class="bg-red-900 hover:bg-red-950 text-xs px-3 py-1.5 rounded">Logout</button>
+      <div class="flex items-center gap-2">
+        <div class="flex items-center bg-white rounded-lg px-2 py-1 shadow-sm">
+          <span class="text-[11px] font-bold text-slate-500 mr-1.5">FY</span>
+          <select id="globalFY" class="text-slate-900 text-xs sm:text-sm font-bold bg-transparent focus:outline-none">
+            <option value="2024-25">2024-25</option>
+            <option value="2025-26">2025-26</option>
+            <option value="2026-27" selected>2026-27</option>
+          </select>
+        </div>
+        <button onclick="openChangePwdModal()" class="bg-white/15 hover:bg-white/25 border border-white/25 text-xs font-medium px-3 py-1.5 rounded-lg transition">Change Password</button>
+        <button onclick="logout()" class="bg-red-950/70 hover:bg-red-950 border border-red-900 text-xs font-medium px-3 py-1.5 rounded-lg transition">Logout</button>
       </div>
     </div>
   </header>
 
-  <nav class="bg-white border-b">
-    <div class="max-w-7xl mx-auto px-4 flex flex-wrap gap-2 py-2 text-sm font-medium">
-      <button onclick="showTab('dashboard')" class="tab-btn px-3 py-1.5 rounded bg-red-100 text-red-800" data-tab="dashboard">Dashboard</button>
-      <button onclick="showTab('upload')" class="tab-btn px-3 py-1.5 rounded hover:bg-slate-100" data-tab="upload">Monthly Bill Upload</button>
-      <button onclick="showTab('entries')" class="tab-btn px-3 py-1.5 rounded hover:bg-slate-100" data-tab="entries">Billing Entries / Invoices</button>
-      <button onclick="showTab('payments')" class="tab-btn px-3 py-1.5 rounded hover:bg-slate-100" data-tab="payments">BNPL Payments</button>
-      <button onclick="showTab('dues')" class="tab-btn px-3 py-1.5 rounded hover:bg-slate-100" data-tab="dues">FY Dues Report</button>
-      <button onclick="showTab('custom')" class="tab-btn px-3 py-1.5 rounded hover:bg-slate-100" data-tab="custom">Custom Report Builder</button>
+  <nav class="bg-white border-b border-slate-200 sticky top-0 z-30 shadow-2xs">
+    <div class="max-w-7xl mx-auto px-4 flex flex-wrap gap-1.5 py-2.5 text-xs sm:text-sm font-medium">
+      <button onclick="showTab('dashboard')" class="tab-btn flex items-center gap-1.5 px-3.5 py-2 rounded-xl transition" data-tab="dashboard">
+        <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M3 13h8V3H3v10zm0 8h8v-6H3v6zm10 0h8V11h-8v10zm0-18v6h8V3h-8z"/></svg>
+        Dashboard
+      </button>
+      <button onclick="showTab('upload')" class="tab-btn flex items-center gap-1.5 px-3.5 py-2 rounded-xl transition" data-tab="upload">
+        <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M4 16v2a2 2 0 002 2h12a2 2 0 002-2v-2M12 4v12m0-12l-4 4m4-4l4 4"/></svg>
+        Monthly Bill Upload
+      </button>
+      <button onclick="showTab('entries')" class="tab-btn flex items-center gap-1.5 px-3.5 py-2 rounded-xl transition" data-tab="entries">
+        <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/></svg>
+        Billing Entries / Invoices
+      </button>
+      <button onclick="showTab('payments')" class="tab-btn flex items-center gap-1.5 px-3.5 py-2 rounded-xl transition" data-tab="payments">
+        <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M17 9V7a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2m2 4h10a2 2 0 002-2v-6a2 2 0 00-2-2H9a2 2 0 00-2 2v6a2 2 0 002 2zm7-5a2 2 0 11-4 0 2 2 0 014 0z"/></svg>
+        BNPL Payments
+      </button>
+      <button onclick="showTab('dues')" class="tab-btn flex items-center gap-1.5 px-3.5 py-2 rounded-xl transition" data-tab="dues">
+        <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 17v-2m3 2v-4m3 4v-6m2 10H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/></svg>
+        FY Dues Report
+      </button>
+      <button onclick="showTab('custom')" class="tab-btn flex items-center gap-1.5 px-3.5 py-2 rounded-xl transition" data-tab="custom">
+        <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M3 4a1 1 0 011-1h16a1 1 0 011 1v2.586a1 1 0 01-.293.707l-6.414 6.414a1 1 0 00-.293.707V17l-4 4v-6.586a1 1 0 00-.293-.707L3.293 7.293A1 1 0 013 6.586V4z"/></svg>
+        Custom Report Builder
+      </button>
     </div>
   </nav>
 
-  <main class="max-w-7xl mx-auto p-4 space-y-6">
+  <main class="max-w-7xl mx-auto p-4 sm:p-6 space-y-6">
 
     <!-- DASHBOARD -->
-    <section id="tab-dashboard" class="tab-panel space-y-4">
+    <section id="tab-dashboard" class="tab-panel space-y-6">
       <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4" id="dashCards"></div>
-      <div class="bg-white rounded-xl shadow p-4">
-        <h2 class="font-semibold mb-3">Month-wise Revenue & Articles Summary</h2>
+      <div class="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
+        <div class="px-5 py-4 border-b border-slate-100 flex items-center justify-between">
+          <h2 class="font-semibold text-slate-800">Month-wise Revenue & Articles Summary</h2>
+        </div>
         <div class="overflow-x-auto">
-          <table class="w-full text-sm text-left">
-            <thead class="bg-slate-50 border-b">
-              <tr><th class="p-2">Month</th><th class="p-2 text-right">Articles</th><th class="p-2 text-right">Revenue (Rs.)</th></tr>
+          <table class="w-full text-sm text-left tabular-nums">
+            <thead class="bg-slate-100/80 text-slate-600 uppercase text-[11px] tracking-wider">
+              <tr><th class="px-5 py-3">Month</th><th class="px-5 py-3 text-right">Articles</th><th class="px-5 py-3 text-right">Revenue (Rs.)</th></tr>
             </thead>
-            <tbody id="dashMonthly"></tbody>
+            <tbody id="dashMonthly" class="divide-y divide-slate-100"></tbody>
           </table>
         </div>
       </div>
     </section>
 
-    <!-- UPLOAD (EXCEL + BULK PDF, NO BATCH TABLE) -->
+    <!-- MONTHLY BILL UPLOAD -->
     <section id="tab-upload" class="tab-panel hidden space-y-6">
-      <!-- Option 1: PDF Bills Bulk Upload -->
-      <div class="bg-white rounded-xl shadow p-5 border-l-4 border-red-700">
-        <div class="mb-3">
-          <h2 class="font-semibold text-lg">Option 1: Upload Customer PDF Bills (Up to 15+ PDFs at once)</h2>
-          <p class="text-xs text-slate-500">Reads Customer, Contract, Invoice, Month, Articles, Product-wise Revenue, Rounded Product Discounts & GST automatically. PDFs are not stored on server.</p>
-        </div>
-        <form id="pdfUploadForm" class="grid grid-cols-1 md:grid-cols-4 gap-4 items-end">
-          <div class="md:col-span-3">
-            <label class="block text-xs font-medium mb-1">Select DOP IT 2.0 Customer Bill PDFs (.pdf — multiple allowed)</label>
-            <input id="pdfFiles" type="file" accept=".pdf" multiple required class="w-full border rounded px-2 py-1.5 text-sm" />
+      <!-- Option 1: PDF Bills -->
+      <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-6">
+        <div class="flex items-start gap-3 mb-4">
+          <div class="bg-red-100 text-red-700 p-2.5 rounded-xl shrink-0">
+            <svg class="w-6 h-6" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M7 21h10a2 2 0 002-2V9.414a1 1 0 00-.293-.707l-5.414-5.414A1 1 0 0012.586 3H7a2 2 0 00-2 2v14a2 2 0 002 2z"/></svg>
           </div>
-          <button id="pdfUploadBtn" class="bg-red-700 hover:bg-red-800 text-white font-semibold py-2 px-4 rounded text-sm">Parse & Save PDFs</button>
+          <div>
+            <h2 class="font-bold text-lg text-slate-900">Upload Customer PDF Bills (.pdf)</h2>
+            <p class="text-xs text-slate-500 mt-0.5">Automatically extracts Customer, Contract, Invoice, Month, Articles, Product-wise Revenue, Rounded Discounts & GST. PDFs are not saved on server.</p>
+          </div>
+        </div>
+        <form id="pdfUploadForm" class="bg-slate-50/80 border-2 border-dashed border-slate-300 hover:border-red-400 rounded-xl p-4 grid grid-cols-1 md:grid-cols-4 gap-4 items-end transition">
+          <div class="md:col-span-3">
+            <label class="block text-xs font-semibold text-slate-600 mb-1.5">Select DOP IT 2.0 Customer Bill PDFs (single or multiple)</label>
+            <input id="pdfFiles" type="file" accept=".pdf" multiple required class="w-full bg-white border border-slate-300 rounded-lg px-3 py-2 text-sm" />
+          </div>
+          <button id="pdfUploadBtn" class="bg-red-700 hover:bg-red-800 text-white font-semibold py-2.5 px-4 rounded-xl text-sm shadow-sm transition">Parse & Save PDFs</button>
         </form>
         <p id="pdfUploadSummary" class="mt-3 text-sm"></p>
-        <div id="pdfResultsWrap" class="hidden mt-4 overflow-x-auto">
-          <table class="w-full text-xs text-left border">
-            <thead class="bg-slate-50 border-b">
+        <div id="pdfResultsWrap" class="hidden mt-4 overflow-x-auto rounded-xl border border-slate-200">
+          <table class="w-full text-xs text-left tabular-nums">
+            <thead class="bg-slate-100 text-slate-600 uppercase text-[11px]">
               <tr>
-                <th class="p-2">File</th><th class="p-2">Status</th><th class="p-2">Customer</th>
-                <th class="p-2">Invoice</th><th class="p-2">Month</th>
-                <th class="p-2 text-right">Articles</th><th class="p-2 text-right">Discount</th>
-                <th class="p-2 text-right">Amount</th><th class="p-2">Info</th>
+                <th class="p-2.5">File</th><th class="p-2.5">Status</th><th class="p-2.5">Customer</th>
+                <th class="p-2.5">Invoice</th><th class="p-2.5">Month</th>
+                <th class="p-2.5 text-right">Articles</th><th class="p-2.5 text-right">Discount</th>
+                <th class="p-2.5 text-right">Amount</th><th class="p-2.5">Info</th>
               </tr>
             </thead>
-            <tbody id="pdfResultsTable"></tbody>
+            <tbody id="pdfResultsTable" class="divide-y divide-slate-100"></tbody>
           </table>
         </div>
       </div>
 
-      <!-- Option 2: Monthly Excel Upload -->
-      <div class="bg-white rounded-xl shadow p-5">
-        <h2 class="font-semibold text-lg mb-3">Option 2: Upload Monthly Consolidated Excel (.xlsx)</h2>
-        <form id="uploadForm" class="grid grid-cols-1 md:grid-cols-4 gap-4 items-end">
+      <!-- Option 2: Excel Upload -->
+      <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-6">
+        <div class="flex items-start gap-3 mb-4">
+          <div class="bg-emerald-100 text-emerald-700 p-2.5 rounded-xl shrink-0">
+            <svg class="w-6 h-6" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M3 10h18M3 14h18m-9-4v8m-7 0h14a2 2 0 002-2V8a2 2 0 00-2-2H5a2 2 0 00-2 2v8a2 2 0 002 2z"/></svg>
+          </div>
           <div>
-            <label class="block text-xs font-medium mb-1">Financial Year</label>
-            <select id="upFY" class="w-full border rounded px-3 py-2 text-sm">
+            <h2 class="font-bold text-lg text-slate-900">Upload Monthly Consolidated Excel (.xlsx)</h2>
+            <p class="text-xs text-slate-500 mt-0.5">Upload consolidated monthly Excel workbook with GL-coded columns.</p>
+          </div>
+        </div>
+        <form id="uploadForm" class="bg-slate-50/80 border border-slate-200 rounded-xl p-4 grid grid-cols-1 md:grid-cols-4 gap-4 items-end">
+          <div>
+            <label class="block text-xs font-semibold text-slate-600 mb-1">Financial Year</label>
+            <select id="upFY" class="w-full bg-white border border-slate-300 rounded-lg px-3 py-2 text-sm">
               <option value="2024-25">2024-25</option>
               <option value="2025-26">2025-26</option>
               <option value="2026-27" selected>2026-27</option>
             </select>
           </div>
           <div>
-            <label class="block text-xs font-medium mb-1">Month</label>
-            <select id="upMonth" class="w-full border rounded px-3 py-2 text-sm">
+            <label class="block text-xs font-semibold text-slate-600 mb-1">Month</label>
+            <select id="upMonth" class="w-full bg-white border border-slate-300 rounded-lg px-3 py-2 text-sm">
               <option>April</option><option>May</option><option>June</option>
               <option>July</option><option>August</option><option>September</option>
               <option>October</option><option selected>November</option><option>December</option>
@@ -287,28 +326,42 @@
             </select>
           </div>
           <div>
-            <label class="block text-xs font-medium mb-1">Excel File</label>
-            <input id="upFile" type="file" accept=".xlsx,.xlsm" required class="w-full border rounded px-2 py-1.5 text-sm" />
+            <label class="block text-xs font-semibold text-slate-600 mb-1">Excel File</label>
+            <input id="upFile" type="file" accept=".xlsx,.xlsm" required class="w-full bg-white border border-slate-300 rounded-lg px-2 py-1.5 text-sm" />
           </div>
-          <button class="bg-slate-800 hover:bg-slate-900 text-white font-semibold py-2 px-4 rounded text-sm">Upload Excel</button>
+          <button class="bg-slate-900 hover:bg-slate-800 text-white font-semibold py-2.5 px-4 rounded-xl text-sm shadow-sm transition">Upload Excel</button>
         </form>
         <p id="uploadMsg" class="mt-3 text-sm"></p>
+      </div>
+
+      <!-- Supervisor Month Reset Option -->
+      <div id="supUploadMonthReset" class="hidden bg-red-50/70 rounded-2xl border border-red-200 p-5 flex flex-wrap items-center justify-between gap-4">
+        <div>
+          <h3 class="font-bold text-red-900 text-sm">Supervisor Control: Delete Entire Month Data</h3>
+          <p class="text-xs text-red-700 mt-0.5">Need to clear and re-upload an entire month's bills? Use strict supervisor authorization to remove a full month.</p>
+        </div>
+        <button type="button" onclick="openDeleteMonthModal('upload')" class="bg-red-700 hover:bg-red-800 text-white text-xs font-semibold px-4 py-2.5 rounded-xl shadow-sm transition">
+          Delete Whole Month
+        </button>
       </div>
     </section>
 
     <!-- BILLING ENTRIES / INVOICES -->
     <section id="tab-entries" class="tab-panel hidden space-y-4">
-      <div class="bg-white rounded-xl shadow p-5">
-        <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
-          <h2 class="font-semibold text-lg">Individual Billing Entries / Invoices</h2>
-          <button id="delMonthBtn" type="button" onclick="openDeleteMonthModal()" class="hidden bg-red-100 hover:bg-red-200 text-red-800 text-xs font-semibold px-3 py-1.5 rounded border border-red-300">
+      <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-5">
+        <div class="flex flex-wrap items-center justify-between gap-2 mb-4">
+          <div>
+            <h2 class="font-bold text-lg text-slate-900">Individual Billing Entries / Invoices</h2>
+            <p class="text-xs text-slate-500">Search entries or remove an incorrect invoice / entire month under Supervisor Control.</p>
+          </div>
+          <button id="delMonthBtn" type="button" onclick="openDeleteMonthModal('entries')" class="hidden bg-red-600 hover:bg-red-700 text-white text-xs font-semibold px-3.5 py-2 rounded-xl shadow-sm transition">
             Delete Whole Month
           </button>
         </div>
         <form onsubmit="event.preventDefault(); loadEntries();" class="grid grid-cols-1 md:grid-cols-4 gap-3 items-end">
           <div>
-            <label class="block text-xs font-medium mb-1">Month</label>
-            <select id="entMonth" class="w-full border rounded px-2.5 py-2 text-sm">
+            <label class="block text-xs font-semibold text-slate-600 mb-1">Month</label>
+            <select id="entMonth" class="w-full border border-slate-300 rounded-lg px-2.5 py-2 text-sm">
               <option value="ALL">All Months</option>
               <option>April</option><option>May</option><option>June</option>
               <option>July</option><option>August</option><option>September</option>
@@ -317,116 +370,118 @@
             </select>
           </div>
           <div>
-            <label class="block text-xs font-medium mb-1">Search (Customer / Contract / Invoice)</label>
-            <input id="entSearch" type="text" placeholder="Type name, ID or invoice no..." class="w-full border rounded px-2.5 py-2 text-sm" />
+            <label class="block text-xs font-semibold text-slate-600 mb-1">Search (Customer / Contract / Invoice)</label>
+            <input id="entSearch" type="text" placeholder="Type name, ID or invoice no..." class="w-full border border-slate-300 rounded-lg px-2.5 py-2 text-sm" />
           </div>
           <div id="entDeletedWrap" class="hidden pb-2">
-            <label class="flex items-center gap-2 text-sm">
-              <input id="entIncludeDeleted" type="checkbox" onchange="loadEntries()" /> Show Deleted Entries
+            <label class="flex items-center gap-2 text-sm text-slate-700">
+              <input id="entIncludeDeleted" type="checkbox" onchange="loadEntries()" class="rounded text-red-700" /> Show Deleted Entries
             </label>
           </div>
           <div>
-            <button type="submit" class="bg-red-700 hover:bg-red-800 text-white px-4 py-2 rounded text-sm font-medium">Search Entries</button>
+            <button type="submit" class="bg-red-700 hover:bg-red-800 text-white px-4 py-2 rounded-xl text-sm font-semibold shadow-sm transition">Search Entries</button>
           </div>
         </form>
       </div>
 
-      <div class="bg-white rounded-xl shadow p-4 overflow-x-auto">
-        <table class="w-full text-xs sm:text-sm text-left">
-          <thead class="bg-slate-50 border-b">
-            <tr>
-              <th class="p-2">ID</th><th class="p-2">Month</th><th class="p-2">Customer</th>
-              <th class="p-2">Contract ID</th><th class="p-2">Cat / Type</th><th class="p-2">Invoice No.</th>
-              <th class="p-2 text-right">Articles</th><th class="p-2 text-right">Amount (Rs.)</th>
-              <th class="p-2">Status</th><th class="p-2">Action</th>
-            </tr>
-          </thead>
-          <tbody id="entriesTable"></tbody>
-        </table>
+      <div class="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
+        <div class="overflow-x-auto">
+          <table class="w-full text-xs sm:text-sm text-left tabular-nums">
+            <thead class="bg-slate-100/80 text-slate-600 uppercase text-[11px] tracking-wider">
+              <tr>
+                <th class="p-3">ID</th><th class="p-3">Month</th><th class="p-3">Customer</th>
+                <th class="p-3">Contract ID</th><th class="p-3">Cat / Type</th><th class="p-3">Invoice No.</th>
+                <th class="p-3 text-right">Articles</th><th class="p-3 text-right">Amount (Rs.)</th>
+                <th class="p-3">Status</th><th class="p-3">Action</th>
+              </tr>
+            </thead>
+            <tbody id="entriesTable" class="divide-y divide-slate-100"></tbody>
+          </table>
+        </div>
       </div>
     </section>
 
     <!-- BNPL PAYMENTS -->
     <section id="tab-payments" class="tab-panel hidden space-y-6">
-      <div class="bg-white rounded-xl shadow p-5">
-        <h2 class="font-semibold text-lg mb-3">Enter BNPL Customer Payment (Single Entry)</h2>
+      <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-6">
+        <h2 class="font-bold text-lg text-slate-900 mb-4">Enter BNPL Customer Payment (Single Entry)</h2>
         <form id="payForm" class="grid grid-cols-1 md:grid-cols-3 gap-4">
           <div>
-            <label class="block text-xs font-medium mb-1">BNPL Customer / Contract</label>
-            <select id="payContract" required class="w-full border rounded px-3 py-2 text-sm" onchange="updateCustomerBalancePreview()"></select>
-            <p id="payBalanceHint" class="text-xs text-blue-700 mt-1"></p>
+            <label class="block text-xs font-semibold text-slate-600 mb-1">BNPL Customer / Contract</label>
+            <select id="payContract" required class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm" onchange="updateCustomerBalancePreview()"></select>
+            <p id="payBalanceHint" class="text-xs text-blue-700 font-medium mt-1"></p>
           </div>
           <div>
-            <label class="block text-xs font-medium mb-1">Payment Date</label>
-            <input id="payDate" type="date" required class="w-full border rounded px-3 py-2 text-sm" />
+            <label class="block text-xs font-semibold text-slate-600 mb-1">Payment Date</label>
+            <input id="payDate" type="date" required class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm" />
           </div>
           <div>
-            <label class="block text-xs font-medium mb-1">Amount Paid (Rs.)</label>
-            <input id="payAmount" type="number" step="0.01" required class="w-full border rounded px-3 py-2 text-sm" />
+            <label class="block text-xs font-semibold text-slate-600 mb-1">Amount Paid (Rs.)</label>
+            <input id="payAmount" type="number" step="0.01" required class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm" />
           </div>
           <div>
-            <label class="block text-xs font-medium mb-1">Payment Mode</label>
-            <select id="payMode" class="w-full border rounded px-3 py-2 text-sm">
+            <label class="block text-xs font-semibold text-slate-600 mb-1">Payment Mode</label>
+            <select id="payMode" class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm">
               <option>NEFT/RTGS</option><option>Cheque</option><option>DD</option>
               <option>Online/UPI</option><option>Cash</option><option>Adjustment</option>
             </select>
           </div>
           <div>
-            <label class="block text-xs font-medium mb-1">UTR / Cheque / Receipt No.</label>
-            <input id="payRef" type="text" class="w-full border rounded px-3 py-2 text-sm" />
+            <label class="block text-xs font-semibold text-slate-600 mb-1">UTR / Cheque / Receipt No.</label>
+            <input id="payRef" type="text" class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm" />
           </div>
           <div>
-            <label class="block text-xs font-medium mb-1">Invoice No. (Optional)</label>
-            <input id="payInvoice" type="text" class="w-full border rounded px-3 py-2 text-sm" />
+            <label class="block text-xs font-semibold text-slate-600 mb-1">Invoice No. (Optional)</label>
+            <input id="payInvoice" type="text" class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm" />
           </div>
           <div class="md:col-span-2">
-            <label class="block text-xs font-medium mb-1">Remarks</label>
-            <input id="payRemarks" type="text" class="w-full border rounded px-3 py-2 text-sm" />
+            <label class="block text-xs font-semibold text-slate-600 mb-1">Remarks</label>
+            <input id="payRemarks" type="text" class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm" />
           </div>
           <div class="flex items-end">
-            <button class="w-full bg-green-700 hover:bg-green-800 text-white font-semibold py-2 px-4 rounded text-sm">Save Payment</button>
+            <button class="w-full bg-emerald-700 hover:bg-emerald-800 text-white font-semibold py-2.5 px-4 rounded-xl text-sm shadow-sm transition">Save Payment</button>
           </div>
         </form>
         <p id="payMsg" class="mt-2 text-sm"></p>
       </div>
 
-      <div class="bg-white rounded-xl shadow p-5">
-        <div class="flex flex-wrap items-center justify-between gap-3 mb-3">
+      <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-6">
+        <div class="flex flex-wrap items-center justify-between gap-3 mb-4">
           <div>
-            <h2 class="font-semibold text-lg">Bulk Upload BNPL Payments via Excel (.xlsx)</h2>
+            <h2 class="font-bold text-lg text-slate-900">Bulk Upload BNPL Payments via Excel (.xlsx)</h2>
             <p class="text-xs text-slate-500">Download the template first (includes active BNPL Contract IDs & format instructions).</p>
           </div>
-          <button type="button" onclick="downloadPaymentTemplate()" class="bg-slate-800 hover:bg-slate-900 text-white text-xs font-semibold px-3.5 py-2 rounded">
+          <button type="button" onclick="downloadPaymentTemplate()" class="bg-slate-800 hover:bg-slate-900 text-white text-xs font-semibold px-4 py-2 rounded-xl shadow-sm transition">
             Download Excel Template
           </button>
         </div>
-        <form id="payUploadForm" class="grid grid-cols-1 md:grid-cols-3 gap-4 items-end">
+        <form id="payUploadForm" class="bg-slate-50/80 border border-slate-200 rounded-xl p-4 grid grid-cols-1 md:grid-cols-3 gap-4 items-end">
           <div class="md:col-span-2">
-            <label class="block text-xs font-medium mb-1">Filled BNPL Payments Excel File (.xlsx)</label>
-            <input id="payExcelFile" type="file" accept=".xlsx,.xlsm" required class="w-full border rounded px-2 py-1.5 text-sm" />
+            <label class="block text-xs font-semibold text-slate-600 mb-1">Filled BNPL Payments Excel File (.xlsx)</label>
+            <input id="payExcelFile" type="file" accept=".xlsx,.xlsm" required class="w-full bg-white border border-slate-300 rounded-lg px-2 py-1.5 text-sm" />
           </div>
-          <button class="bg-blue-700 hover:bg-blue-800 text-white font-semibold py-2 px-4 rounded text-sm">Upload Payments Excel</button>
+          <button class="bg-blue-700 hover:bg-blue-800 text-white font-semibold py-2.5 px-4 rounded-xl text-sm shadow-sm transition">Upload Payments Excel</button>
         </form>
         <p id="payUploadMsg" class="mt-3 text-sm whitespace-pre-line"></p>
       </div>
 
-      <div class="bg-white rounded-xl shadow p-5">
-        <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
-          <h2 class="font-semibold text-lg">Recorded BNPL Payments</h2>
-          <label id="payDeletedWrap" class="hidden flex items-center gap-2 text-xs">
+      <div class="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
+        <div class="p-5 border-b border-slate-100 flex flex-wrap items-center justify-between gap-2">
+          <h2 class="font-bold text-lg text-slate-900">Recorded BNPL Payments</h2>
+          <label id="payDeletedWrap" class="hidden flex items-center gap-2 text-xs font-medium text-slate-600">
             <input id="payIncludeDeleted" type="checkbox" onchange="loadPaymentsView()" /> Show Deleted Payments
           </label>
         </div>
         <div class="overflow-x-auto">
-          <table class="w-full text-xs sm:text-sm text-left">
-            <thead class="bg-slate-50 border-b">
+          <table class="w-full text-xs sm:text-sm text-left tabular-nums">
+            <thead class="bg-slate-100/80 text-slate-600 uppercase text-[11px] tracking-wider">
               <tr>
-                <th class="p-2">Date</th><th class="p-2">Customer</th><th class="p-2">Contract</th>
-                <th class="p-2">Invoice No.</th><th class="p-2">Mode</th><th class="p-2">Ref No.</th>
-                <th class="p-2 text-right">Amount</th><th class="p-2">Entered By</th><th class="p-2">Action</th>
+                <th class="p-3">Date</th><th class="p-3">Customer</th><th class="p-3">Contract</th>
+                <th class="p-3">Invoice No.</th><th class="p-3">Mode</th><th class="p-3">Ref No.</th>
+                <th class="p-3 text-right">Amount</th><th class="p-3">Entered By</th><th class="p-3">Action</th>
               </tr>
             </thead>
-            <tbody id="payTable"></tbody>
+            <tbody id="payTable" class="divide-y divide-slate-100"></tbody>
           </table>
         </div>
       </div>
@@ -434,12 +489,12 @@
 
     <!-- FY DUES REPORT -->
     <section id="tab-dues" class="tab-panel hidden space-y-4">
-      <div class="bg-white rounded-xl shadow p-5">
-        <h2 class="font-semibold text-lg mb-3">Financial Year Customer-wise Dues Report</h2>
+      <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-6">
+        <h2 class="font-bold text-lg text-slate-900 mb-4">Financial Year Customer-wise Dues Report</h2>
         <div class="grid grid-cols-1 md:grid-cols-6 gap-3 items-end">
           <div>
-            <label class="block text-xs font-medium mb-1">Up to Billing Month</label>
-            <select id="duesMonth" class="w-full border rounded px-2.5 py-2 text-sm">
+            <label class="block text-xs font-semibold text-slate-600 mb-1">Up to Billing Month</label>
+            <select id="duesMonth" class="w-full border border-slate-300 rounded-lg px-2.5 py-2 text-sm">
               <option>April</option><option>May</option><option>June</option>
               <option>July</option><option>August</option><option>September</option>
               <option>October</option><option>November</option><option>December</option>
@@ -447,12 +502,12 @@
             </select>
           </div>
           <div>
-            <label class="block text-xs font-medium mb-1">Payments Up To Date</label>
-            <input id="duesPayDate" type="date" class="w-full border rounded px-2.5 py-2 text-sm" />
+            <label class="block text-xs font-semibold text-slate-600 mb-1">Payments Up To Date</label>
+            <input id="duesPayDate" type="date" class="w-full border border-slate-300 rounded-lg px-2.5 py-2 text-sm" />
           </div>
           <div>
-            <label class="block text-xs font-medium mb-1">Account Type</label>
-            <select id="duesType" class="w-full border rounded px-2.5 py-2 text-sm">
+            <label class="block text-xs font-semibold text-slate-600 mb-1">Account Type</label>
+            <select id="duesType" class="w-full border border-slate-300 rounded-lg px-2.5 py-2 text-sm">
               <option value="BNPL" selected>BNPL Only</option>
               <option value="ALL">All Types</option>
               <option value="Advance">Advance</option>
@@ -460,46 +515,48 @@
             </select>
           </div>
           <div>
-            <label class="block text-xs font-medium mb-1">Group By</label>
-            <select id="duesGroup" class="w-full border rounded px-2.5 py-2 text-sm">
+            <label class="block text-xs font-semibold text-slate-600 mb-1">Group By</label>
+            <select id="duesGroup" class="w-full border border-slate-300 rounded-lg px-2.5 py-2 text-sm">
               <option value="contract">Contract ID</option>
               <option value="customer">Customer ID (Merged)</option>
             </select>
           </div>
-          <label class="flex items-center gap-2 text-sm pb-2">
+          <label class="flex items-center gap-2 text-sm pb-2 text-slate-700">
             <input id="duesOnlyPending" type="checkbox" /> Only Non-Zero Dues
           </label>
           <div class="flex gap-2">
-            <button onclick="loadDues()" class="bg-red-700 text-white px-3 py-2 rounded text-sm font-medium">Generate</button>
-            <button onclick="exportDues()" class="bg-emerald-700 text-white px-3 py-2 rounded text-sm font-medium">Excel</button>
+            <button onclick="loadDues()" class="bg-red-700 hover:bg-red-800 text-white px-3.5 py-2 rounded-xl text-sm font-semibold shadow-sm transition">Generate</button>
+            <button onclick="exportDues()" class="bg-emerald-700 hover:bg-emerald-800 text-white px-3.5 py-2 rounded-xl text-sm font-semibold shadow-sm transition">Excel</button>
           </div>
         </div>
-        <div id="duesSummary" class="mt-4 grid grid-cols-3 gap-3 text-sm"></div>
+        <div id="duesSummary" class="mt-4 grid grid-cols-1 sm:grid-cols-3 gap-3 text-sm"></div>
       </div>
 
-      <div class="bg-white rounded-xl shadow p-4 overflow-x-auto">
-        <table class="w-full text-xs sm:text-sm text-left">
-          <thead class="bg-slate-50 border-b">
-            <tr>
-              <th class="p-2">Customer Name</th><th class="p-2">Customer ID</th><th class="p-2">Contract ID</th>
-              <th class="p-2">Cat</th><th class="p-2">Type</th><th class="p-2 text-right">Articles</th>
-              <th class="p-2 text-right">Billed (Rs.)</th><th class="p-2 text-right">Paid (Rs.)</th>
-              <th class="p-2 text-right">Dues (Rs.)</th>
-            </tr>
-          </thead>
-          <tbody id="duesTable"></tbody>
-        </table>
+      <div class="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
+        <div class="overflow-x-auto">
+          <table class="w-full text-xs sm:text-sm text-left tabular-nums">
+            <thead class="bg-slate-100/80 text-slate-600 uppercase text-[11px] tracking-wider">
+              <tr>
+                <th class="p-3">Customer Name</th><th class="p-3">Customer ID</th><th class="p-3">Contract ID</th>
+                <th class="p-3">Cat</th><th class="p-3">Type</th><th class="p-3 text-right">Articles</th>
+                <th class="p-3 text-right">Billed (Rs.)</th><th class="p-3 text-right">Paid (Rs.)</th>
+                <th class="p-3 text-right">Dues (Rs.)</th>
+              </tr>
+            </thead>
+            <tbody id="duesTable" class="divide-y divide-slate-100"></tbody>
+          </table>
+        </div>
       </div>
     </section>
 
     <!-- CUSTOM REPORT BUILDER -->
     <section id="tab-custom" class="tab-panel hidden space-y-4">
-      <div class="bg-white rounded-xl shadow p-5 space-y-4">
-        <h2 class="font-semibold text-lg">Custom Report Builder (Customer, Mail Type, Articles, Revenue)</h2>
+      <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-6 space-y-4">
+        <h2 class="font-bold text-lg text-slate-900">Custom Report Builder (Customer, Mail Type, Articles, Revenue)</h2>
         <div class="grid grid-cols-1 md:grid-cols-3 lg:grid-cols-6 gap-3">
           <div>
-            <label class="block text-xs font-medium mb-1">Group By</label>
-            <select id="custGroup" class="w-full border rounded px-2.5 py-2 text-sm">
+            <label class="block text-xs font-semibold text-slate-600 mb-1">Group By</label>
+            <select id="custGroup" class="w-full border border-slate-300 rounded-lg px-2.5 py-2 text-sm">
               <option value="customer">Customer</option>
               <option value="contract">Contract ID</option>
               <option value="month">Month</option>
@@ -509,20 +566,20 @@
             </select>
           </div>
           <div>
-            <label class="block text-xs font-medium mb-1">Category</label>
-            <select id="custCat" class="w-full border rounded px-2.5 py-2 text-sm">
+            <label class="block text-xs font-semibold text-slate-600 mb-1">Category</label>
+            <select id="custCat" class="w-full border border-slate-300 rounded-lg px-2.5 py-2 text-sm">
               <option value="ALL">All</option><option>SP</option><option>BP</option><option>R</option>
             </select>
           </div>
           <div>
-            <label class="block text-xs font-medium mb-1">Account Type</label>
-            <select id="custType" class="w-full border rounded px-2.5 py-2 text-sm">
+            <label class="block text-xs font-semibold text-slate-600 mb-1">Account Type</label>
+            <select id="custType" class="w-full border border-slate-300 rounded-lg px-2.5 py-2 text-sm">
               <option value="ALL">All</option><option>BNPL</option><option>Advance</option><option>Advance COD</option>
             </select>
           </div>
           <div>
-            <label class="block text-xs font-medium mb-1">Filter Mail Type</label>
-            <select id="custMail" class="w-full border rounded px-2.5 py-2 text-sm">
+            <label class="block text-xs font-semibold text-slate-600 mb-1">Filter Mail Type</label>
+            <select id="custMail" class="w-full border border-slate-300 rounded-lg px-2.5 py-2 text-sm">
               <option value="ALL">All Mail Types</option>
               <option value="rev_24_sp_doc">24 SPEEDPOST DOC</option>
               <option value="rev_24_sp_parcel">24 SPEEDPOST PARCEL</option>
@@ -538,22 +595,24 @@
             </select>
           </div>
           <div>
-            <label class="block text-xs font-medium mb-1">Customer Search</label>
-            <input id="custSearch" type="text" placeholder="Name / ID / Contract" class="w-full border rounded px-2.5 py-2 text-sm" />
+            <label class="block text-xs font-semibold text-slate-600 mb-1">Customer Search</label>
+            <input id="custSearch" type="text" placeholder="Name / ID / Contract" class="w-full border border-slate-300 rounded-lg px-2.5 py-2 text-sm" />
           </div>
           <div>
-            <label class="block text-xs font-medium mb-1">Months (comma-sep)</label>
-            <input id="custMonths" type="text" placeholder="e.g. October,November" class="w-full border rounded px-2.5 py-2 text-sm" />
+            <label class="block text-xs font-semibold text-slate-600 mb-1">Months (comma-sep)</label>
+            <input id="custMonths" type="text" placeholder="e.g. October,November" class="w-full border border-slate-300 rounded-lg px-2.5 py-2 text-sm" />
           </div>
         </div>
         <div class="flex gap-2">
-          <button onclick="loadCustomReport()" class="bg-red-700 text-white px-4 py-2 rounded text-sm font-medium">Run Report</button>
-          <button onclick="exportCustomReport()" class="bg-emerald-700 text-white px-4 py-2 rounded text-sm font-medium">Export Excel</button>
+          <button onclick="loadCustomReport()" class="bg-red-700 hover:bg-red-800 text-white px-4 py-2 rounded-xl text-sm font-semibold shadow-sm transition">Run Report</button>
+          <button onclick="exportCustomReport()" class="bg-emerald-700 hover:bg-emerald-800 text-white px-4 py-2 rounded-xl text-sm font-semibold shadow-sm transition">Export Excel</button>
         </div>
       </div>
 
-      <div class="bg-white rounded-xl shadow p-4 overflow-x-auto">
-        <table class="w-full text-xs sm:text-sm text-left" id="customTable"></table>
+      <div class="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
+        <div class="overflow-x-auto">
+          <table class="w-full text-xs sm:text-sm text-left tabular-nums" id="customTable"></table>
+        </div>
       </div>
     </section>
 
@@ -561,8 +620,8 @@
 </div>
 
 <!-- CHANGE PASSWORD MODAL -->
-<div id="changePwdModal" class="hidden fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-50">
-  <div class="bg-white rounded-xl shadow-xl p-6 w-full max-w-sm">
+<div id="changePwdModal" class="hidden fixed inset-0 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4 z-50">
+  <div class="bg-white rounded-2xl shadow-xl p-6 w-full max-w-sm">
     <div class="flex items-center justify-between mb-4">
       <h3 class="text-lg font-bold text-slate-800">Change Password</h3>
       <button type="button" onclick="closeChangePwdModal()" class="text-slate-400 hover:text-slate-700 text-xl leading-none">&times;</button>
@@ -582,30 +641,40 @@
       </div>
       <p id="cpMsg" class="text-xs hidden"></p>
       <div class="flex justify-end gap-2 pt-2">
-        <button type="button" onclick="closeChangePwdModal()" class="px-3 py-2 text-xs rounded border hover:bg-slate-100">Cancel</button>
-        <button type="submit" class="bg-red-700 hover:bg-red-800 text-white px-4 py-2 rounded text-xs font-semibold">Update Password</button>
+        <button type="button" onclick="closeChangePwdModal()" class="px-3 py-2 text-xs rounded-lg border hover:bg-slate-100">Cancel</button>
+        <button type="submit" class="bg-red-700 hover:bg-red-800 text-white px-4 py-2 rounded-lg text-xs font-semibold">Update Password</button>
       </div>
     </form>
   </div>
 </div>
 
 <!-- STRICT SUPERVISOR DELETE MODAL (Entry / Payment / Whole Month) -->
-<div id="supDeleteModal" class="hidden fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-50">
-  <div class="bg-white rounded-xl shadow-xl p-6 w-full max-w-md border-t-4 border-red-700">
+<div id="supDeleteModal" class="hidden fixed inset-0 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4 z-50">
+  <div class="bg-white rounded-2xl shadow-xl p-6 w-full max-w-md border-t-4 border-red-700">
     <div class="flex items-center justify-between mb-3">
-      <span class="text-xs font-bold uppercase tracking-wide bg-red-100 text-red-800 px-2.5 py-1 rounded">Strict Supervisor Control</span>
+      <span class="text-xs font-bold uppercase tracking-wide bg-red-100 text-red-800 px-2.5 py-1 rounded-full">Strict Supervisor Control</span>
       <button type="button" onclick="closeSupDeleteModal()" class="text-slate-400 hover:text-slate-700 text-xl leading-none">&times;</button>
     </div>
     <h3 class="text-lg font-bold text-slate-800 mb-1">Confirm Deletion</h3>
-    <p id="sdSummary" class="text-xs text-slate-600 bg-slate-50 border rounded p-2.5 mb-3"></p>
-    <div id="sdMonthSelectWrap" class="hidden mb-3">
-      <label class="block text-xs font-medium mb-1">Select Month to Delete (for selected FY)</label>
-      <select id="sdMonthSelect" class="w-full border rounded-lg px-3 py-2 text-sm">
-        <option>April</option><option>May</option><option>June</option>
-        <option>July</option><option>August</option><option>September</option>
-        <option>October</option><option>November</option><option>December</option>
-        <option>January</option><option>February</option><option>March</option>
-      </select>
+    <p id="sdSummary" class="text-xs text-slate-600 bg-slate-50 border rounded-lg p-2.5 mb-3"></p>
+    <div id="sdMonthSelectWrap" class="hidden grid grid-cols-2 gap-3 mb-3">
+      <div>
+        <label class="block text-xs font-semibold text-slate-600 mb-1">Financial Year</label>
+        <select id="sdFYSelect" class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm">
+          <option value="2024-25">2024-25</option>
+          <option value="2025-26">2025-26</option>
+          <option value="2026-27" selected>2026-27</option>
+        </select>
+      </div>
+      <div>
+        <label class="block text-xs font-semibold text-slate-600 mb-1">Month to Delete</label>
+        <select id="sdMonthSelect" class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm">
+          <option>April</option><option>May</option><option>June</option>
+          <option>July</option><option>August</option><option>September</option>
+          <option>October</option><option>November</option><option>December</option>
+          <option>January</option><option>February</option><option>March</option>
+        </select>
+      </div>
     </div>
     <form id="supDeleteForm" class="space-y-3">
       <div>
@@ -618,8 +687,8 @@
       </div>
       <p id="sdErr" class="text-xs text-red-600 font-medium hidden"></p>
       <div class="flex justify-end gap-2 pt-2">
-        <button type="button" onclick="closeSupDeleteModal()" class="px-3 py-2 text-xs rounded border hover:bg-slate-100">Cancel</button>
-        <button type="submit" class="bg-red-700 hover:bg-red-800 text-white px-4 py-2 rounded text-xs font-semibold">Authorize & Delete</button>
+        <button type="button" onclick="closeSupDeleteModal()" class="px-3 py-2 text-xs rounded-lg border hover:bg-slate-100">Cancel</button>
+        <button type="submit" class="bg-red-700 hover:bg-red-800 text-white px-4 py-2 rounded-lg text-xs font-semibold">Authorize & Delete</button>
       </div>
     </form>
   </div>
@@ -734,15 +803,15 @@ async function loadSuperAdmin() {
   document.getElementById("saOfficeTable").innerHTML = offices.map((o, idx) => {
     saOfficeCache[idx] = o;
     return `
-    <tr class="border-b ${o.is_active ? '' : 'bg-red-50 text-slate-400'}">
-      <td class="p-2 font-mono font-semibold">${o.office_id}</td>
-      <td class="p-2 font-medium">${o.office_name}</td>
-      <td class="p-2 text-right">${o.user_count}</td>
-      <td class="p-2 text-right">${o.customer_count}</td>
-      <td class="p-2 text-right">${o.active_records}</td>
-      <td class="p-2"><span class="px-2 py-0.5 rounded text-xs ${o.is_active ? 'bg-green-100 text-green-800' : 'bg-red-200 text-red-900'}">${o.is_active ? 'ACTIVE' : 'DISABLED'}</span></td>
-      <td class="p-2 text-xs">${o.created_at}</td>
-      <td class="p-2 space-x-3 whitespace-nowrap">
+    <tr class="hover:bg-slate-50 ${o.is_active ? '' : 'bg-red-50 text-slate-400'}">
+      <td class="p-2.5 font-mono font-semibold">${o.office_id}</td>
+      <td class="p-2.5 font-medium">${o.office_name}</td>
+      <td class="p-2.5 text-right">${o.user_count}</td>
+      <td class="p-2.5 text-right">${o.customer_count}</td>
+      <td class="p-2.5 text-right">${o.active_records}</td>
+      <td class="p-2.5"><span class="px-2 py-0.5 rounded-full text-xs ${o.is_active ? 'bg-green-100 text-green-800' : 'bg-red-200 text-red-900'}">${o.is_active ? 'ACTIVE' : 'DISABLED'}</span></td>
+      <td class="p-2.5 text-xs">${o.created_at}</td>
+      <td class="p-2.5 space-x-3 whitespace-nowrap">
         <button onclick="openEditOfficeModal(${idx})" class="text-xs underline text-slate-800 font-medium">Edit</button>
         <button onclick="toggleOffice(${idx})" class="text-xs underline text-blue-700">${o.is_active ? 'Disable' : 'Enable'}</button>
       </td>
@@ -752,13 +821,13 @@ async function loadSuperAdmin() {
   document.getElementById("saUserTable").innerHTML = users.map(u => {
     saUserCache[u.id] = u;
     return `
-    <tr class="border-b ${u.is_active ? '' : 'bg-red-50 text-slate-400'}">
-      <td class="p-2 font-medium">${u.office_name || u.office_id}</td>
-      <td class="p-2 font-mono">${u.username}</td>
-      <td class="p-2">${u.full_name}</td>
-      <td class="p-2 uppercase text-xs font-semibold">${u.role}</td>
-      <td class="p-2"><span class="px-2 py-0.5 rounded text-xs ${u.is_active ? 'bg-green-100 text-green-800' : 'bg-red-200 text-red-900'}">${u.is_active ? 'ACTIVE' : 'DISABLED'}</span></td>
-      <td class="p-2 space-x-3 whitespace-nowrap">
+    <tr class="hover:bg-slate-50 ${u.is_active ? '' : 'bg-red-50 text-slate-400'}">
+      <td class="p-2.5 font-medium">${u.office_name || u.office_id}</td>
+      <td class="p-2.5 font-mono">${u.username}</td>
+      <td class="p-2.5">${u.full_name}</td>
+      <td class="p-2.5 uppercase text-xs font-semibold">${u.role}</td>
+      <td class="p-2.5"><span class="px-2 py-0.5 rounded-full text-xs ${u.is_active ? 'bg-green-100 text-green-800' : 'bg-red-200 text-red-900'}">${u.is_active ? 'ACTIVE' : 'DISABLED'}</span></td>
+      <td class="p-2.5 space-x-3 whitespace-nowrap">
         <button onclick="resetOfficeUserPwd(${u.id})" class="text-xs underline text-amber-700">Reset Password</button>
         <button onclick="toggleOfficeUser(${u.id})" class="text-xs underline text-blue-700">${u.is_active ? 'Disable' : 'Enable'}</button>
         <button onclick="deleteOfficeUser(${u.id})" class="text-xs underline text-red-700 font-medium">Delete</button>
@@ -891,12 +960,18 @@ function openDeleteByKey(type, id) {
   openSupDeleteModal(type, id, deleteSummaryCache[`${type}_${id}`] || `${type} #${id}`);
 }
 
-function openDeleteMonthModal() {
-  const fy = document.getElementById("globalFY").value;
+function openDeleteMonthModal(sourceTab) {
+  const fy = sourceTab === "upload"
+    ? document.getElementById("upFY").value
+    : document.getElementById("globalFY").value;
   pendingDeleteAction = { type: "month", id: fy };
-  document.getElementById("sdSummary").textContent = `Delete ALL billing entries for the selected month in FY ${fy}.`;
+  document.getElementById("sdSummary").textContent = "Delete ALL billing entries (PDF & Excel) for the selected Financial Year & Month.";
   document.getElementById("sdMonthSelectWrap").classList.remove("hidden");
-  const curMonth = document.getElementById("entMonth").value;
+  document.getElementById("sdFYSelect").value = fy;
+
+  const curMonth = sourceTab === "upload"
+    ? document.getElementById("upMonth").value
+    : document.getElementById("entMonth").value;
   if (curMonth && curMonth !== "ALL") {
     document.getElementById("sdMonthSelect").value = curMonth;
   }
@@ -939,7 +1014,7 @@ document.getElementById("supDeleteForm").onsubmit = async (e) => {
   else if (type === "payment") url = `/api/payments/${id}/delete`;
   else if (type === "month") {
     url = "/api/months/delete";
-    fd.append("financial_year", id);
+    fd.append("financial_year", document.getElementById("sdFYSelect").value);
     fd.append("month_name", document.getElementById("sdMonthSelect").value);
   }
 
@@ -947,7 +1022,10 @@ document.getElementById("supDeleteForm").onsubmit = async (e) => {
     const res = await (await api(url, { method: "POST", body: fd })).json();
     closeSupDeleteModal();
     alert(res.message);
-    if (type === "record" || type === "month") loadEntries();
+    if (type === "record" || type === "month") {
+      if (activeTab === "entries") loadEntries();
+      if (activeTab === "dashboard") loadDashboard();
+    }
     if (type === "payment") loadPaymentsView();
   } catch (err) {
     errEl.textContent = err.message;
@@ -974,6 +1052,7 @@ function initApp() {
     document.getElementById("entDeletedWrap").classList.remove("hidden");
     document.getElementById("payDeletedWrap").classList.remove("hidden");
     document.getElementById("delMonthBtn").classList.remove("hidden");
+    document.getElementById("supUploadMonthReset").classList.remove("hidden");
   }
   document.getElementById("payDate").valueAsDate = new Date();
   document.getElementById("globalFY").onchange = () => showTab(activeTab);
@@ -987,8 +1066,8 @@ function showTab(name) {
   document.getElementById("tab-" + name).classList.remove("hidden");
   document.querySelectorAll(".tab-btn").forEach(b => {
     b.className = b.dataset.tab === name
-      ? "tab-btn px-3 py-1.5 rounded bg-red-100 text-red-800"
-      : "tab-btn px-3 py-1.5 rounded hover:bg-slate-100";
+      ? "tab-btn flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-red-700 text-white shadow-sm transition"
+      : "tab-btn flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-slate-600 hover:bg-slate-100 hover:text-slate-900 transition";
   });
   if (name === "dashboard") loadDashboard();
   if (name === "entries") loadEntries();
@@ -1001,14 +1080,30 @@ async function loadDashboard() {
   const fy = document.getElementById("globalFY").value;
   const data = await (await api(`/api/dashboard?financial_year=${fy}`)).json();
   document.getElementById("dashCards").innerHTML = `
-    <div class="bg-white p-4 rounded-xl shadow"><div class="text-xs text-slate-500">Total Revenue (FY ${fy})</div><div class="text-xl font-bold text-slate-800 mt-1">₹ ${fmt(data.total_revenue)}</div></div>
-    <div class="bg-white p-4 rounded-xl shadow"><div class="text-xs text-slate-500">Total Articles</div><div class="text-xl font-bold text-slate-800 mt-1">${fmtInt(data.total_articles)}</div></div>
-    <div class="bg-white p-4 rounded-xl shadow"><div class="text-xs text-slate-500">BNPL Billed / Paid</div><div class="text-lg font-bold text-blue-700 mt-1">₹ ${fmt(data.bnpl_billed)} / ₹ ${fmt(data.bnpl_paid)}</div></div>
-    <div class="bg-white p-4 rounded-xl shadow"><div class="text-xs text-slate-500">BNPL Outstanding Dues</div><div class="text-xl font-bold text-red-700 mt-1">₹ ${fmt(data.bnpl_dues)}</div></div>
+    <div class="bg-white p-5 rounded-2xl shadow-sm border border-slate-200 border-l-4 border-l-slate-700">
+      <div class="text-xs font-semibold uppercase tracking-wide text-slate-500">Total Revenue (FY ${fy})</div>
+      <div class="text-2xl font-bold text-slate-900 mt-1.5 tabular-nums">₹ ${fmt(data.total_revenue)}</div>
+    </div>
+    <div class="bg-white p-5 rounded-2xl shadow-sm border border-slate-200 border-l-4 border-l-amber-500">
+      <div class="text-xs font-semibold uppercase tracking-wide text-slate-500">Total Articles</div>
+      <div class="text-2xl font-bold text-slate-900 mt-1.5 tabular-nums">${fmtInt(data.total_articles)}</div>
+    </div>
+    <div class="bg-white p-5 rounded-2xl shadow-sm border border-slate-200 border-l-4 border-l-blue-600">
+      <div class="text-xs font-semibold uppercase tracking-wide text-slate-500">BNPL Billed / Paid</div>
+      <div class="text-lg font-bold text-blue-700 mt-1.5 tabular-nums">₹ ${fmt(data.bnpl_billed)} / ₹ ${fmt(data.bnpl_paid)}</div>
+    </div>
+    <div class="bg-white p-5 rounded-2xl shadow-sm border border-slate-200 border-l-4 border-l-red-600">
+      <div class="text-xs font-semibold uppercase tracking-wide text-slate-500">BNPL Outstanding Dues</div>
+      <div class="text-2xl font-bold text-red-700 mt-1.5 tabular-nums">₹ ${fmt(data.bnpl_dues)}</div>
+    </div>
   `;
   document.getElementById("dashMonthly").innerHTML = data.monthly.map(m => `
-    <tr class="border-b"><td class="p-2 font-medium">${m.month_name}</td><td class="p-2 text-right">${fmtInt(m.articles)}</td><td class="p-2 text-right">₹ ${fmt(m.revenue)}</td></tr>
-  `).join("") || `<tr><td colspan="3" class="p-4 text-center text-slate-400">No data uploaded for FY ${fy} yet.</td></tr>`;
+    <tr class="hover:bg-slate-50">
+      <td class="px-5 py-3 font-medium text-slate-800">${m.month_name}</td>
+      <td class="px-5 py-3 text-right">${fmtInt(m.articles)}</td>
+      <td class="px-5 py-3 text-right font-semibold text-slate-900">₹ ${fmt(m.revenue)}</td>
+    </tr>
+  `).join("") || `<tr><td colspan="3" class="p-6 text-center text-slate-400">No data uploaded for FY ${fy} yet.</td></tr>`;
 }
 
 // BULK PDF UPLOAD
@@ -1023,7 +1118,7 @@ document.getElementById("pdfUploadForm").onsubmit = async (e) => {
   btn.disabled = true;
   btn.textContent = "Reading PDFs...";
   summaryEl.textContent = `Parsing ${files.length} PDF bill(s) in memory...`;
-  summaryEl.className = "mt-3 text-sm text-blue-700";
+  summaryEl.className = "mt-3 text-sm text-blue-700 font-medium";
   wrap.classList.add("hidden");
 
   const fd = new FormData();
@@ -1034,23 +1129,23 @@ document.getElementById("pdfUploadForm").onsubmit = async (e) => {
   try {
     const res = await (await api("/api/upload-pdfs", { method: "POST", body: fd })).json();
     summaryEl.textContent = `Done! Saved: ${res.saved} | Skipped (Duplicate): ${res.skipped} | Failed: ${res.failed} | Total Saved Amount: ₹ ${fmt(res.total_amount)}`;
-    summaryEl.className = `mt-3 text-sm font-medium ${res.failed > 0 ? 'text-amber-700' : 'text-green-700'}`;
+    summaryEl.className = `mt-3 text-sm font-semibold ${res.failed > 0 ? 'text-amber-700' : 'text-emerald-700'}`;
 
     document.getElementById("pdfResultsTable").innerHTML = res.results.map(r => {
       const badge = r.status === "SAVED"
-        ? "bg-green-100 text-green-800"
+        ? "bg-emerald-100 text-emerald-800"
         : (r.status === "SKIPPED" ? "bg-amber-100 text-amber-800" : "bg-red-100 text-red-800");
       return `
-      <tr class="border-b">
-        <td class="p-2">${r.filename}</td>
-        <td class="p-2"><span class="px-2 py-0.5 rounded font-semibold ${badge}">${r.status}</span></td>
-        <td class="p-2">${r.customer || '-'}</td>
-        <td class="p-2">${r.invoice || '-'}</td>
-        <td class="p-2">${r.month || '-'}</td>
-        <td class="p-2 text-right">${r.articles != null ? fmtInt(r.articles) : '-'}</td>
-        <td class="p-2 text-right">${r.discount != null ? '₹ ' + fmtInt(r.discount) : '-'}</td>
-        <td class="p-2 text-right font-semibold">${r.amount != null ? '₹ ' + fmt(r.amount) : '-'}</td>
-        <td class="p-2">${r.message}</td>
+      <tr class="hover:bg-slate-50">
+        <td class="p-2.5">${r.filename}</td>
+        <td class="p-2.5"><span class="px-2 py-0.5 rounded-full font-semibold ${badge}">${r.status}</span></td>
+        <td class="p-2.5 font-medium">${r.customer || '-'}</td>
+        <td class="p-2.5">${r.invoice || '-'}</td>
+        <td class="p-2.5">${r.month || '-'}</td>
+        <td class="p-2.5 text-right">${r.articles != null ? fmtInt(r.articles) : '-'}</td>
+        <td class="p-2.5 text-right">${r.discount != null ? '₹ ' + fmtInt(r.discount) : '-'}</td>
+        <td class="p-2.5 text-right font-semibold">${r.amount != null ? '₹ ' + fmt(r.amount) : '-'}</td>
+        <td class="p-2.5">${r.message}</td>
       </tr>`;
     }).join("");
     wrap.classList.remove("hidden");
@@ -1076,7 +1171,7 @@ document.getElementById("uploadForm").onsubmit = async (e) => {
   try {
     const res = await (await api("/api/upload", { method: "POST", body: fd })).json();
     msg.textContent = `${res.message} — Rows: ${res.row_count}, New Contracts: ${res.new_customers}, Revenue: ₹ ${fmt(res.total_amount)}`;
-    msg.className = "mt-3 text-sm text-green-700 font-medium";
+    msg.className = "mt-3 text-sm text-emerald-700 font-medium";
     document.getElementById("uploadForm").reset();
   } catch (err) {
     msg.textContent = err.message;
@@ -1095,19 +1190,19 @@ async function loadEntries() {
   document.getElementById("entriesTable").innerHTML = rows.map(r => {
     deleteSummaryCache[`record_${r.id}`] = `Entry #${r.id} — ${r.customer_name} (${r.contract_id}) | ${r.month_name} ${r.financial_year} | Inv: ${r.invoice_number || 'N/A'} | ₹ ${fmt(r.amount)}`;
     return `
-    <tr class="border-b ${r.is_deleted ? 'bg-red-50 text-slate-400' : ''}">
-      <td class="p-2">#${r.id}</td>
-      <td class="p-2">${r.month_name}</td>
-      <td class="p-2 font-medium">${r.customer_name}</td>
-      <td class="p-2">${r.contract_id}</td>
-      <td class="p-2">${r.category || '-'} / ${r.account_type || '-'}</td>
-      <td class="p-2">${r.invoice_number || '-'}</td>
-      <td class="p-2 text-right">${fmtInt(r.articles)}</td>
-      <td class="p-2 text-right font-semibold">₹ ${fmt(r.amount)}</td>
-      <td class="p-2"><span class="px-2 py-0.5 rounded text-xs ${r.is_deleted ? 'bg-red-200 text-red-900' : 'bg-green-100 text-green-800'}">${r.is_deleted ? 'DELETED' : 'ACTIVE'}</span></td>
-      <td class="p-2">${!r.is_deleted && isSup ? `<button onclick="openDeleteByKey('record', ${r.id})" class="text-red-700 underline text-xs">Delete</button>` : (r.delete_reason || '-')}</td>
+    <tr class="hover:bg-slate-50 ${r.is_deleted ? 'bg-red-50/70 text-slate-400' : ''}">
+      <td class="p-3">#${r.id}</td>
+      <td class="p-3">${r.month_name}</td>
+      <td class="p-3 font-medium text-slate-900">${r.customer_name}</td>
+      <td class="p-3 font-mono text-xs">${r.contract_id}</td>
+      <td class="p-3">${r.category || '-'} / ${r.account_type || '-'}</td>
+      <td class="p-3">${r.invoice_number || '-'}</td>
+      <td class="p-3 text-right">${fmtInt(r.articles)}</td>
+      <td class="p-3 text-right font-semibold">₹ ${fmt(r.amount)}</td>
+      <td class="p-3"><span class="px-2 py-0.5 rounded-full text-xs font-medium ${r.is_deleted ? 'bg-red-200 text-red-900' : 'bg-emerald-100 text-emerald-800'}">${r.is_deleted ? 'DELETED' : 'ACTIVE'}</span></td>
+      <td class="p-3">${!r.is_deleted && isSup ? `<button onclick="openDeleteByKey('record', ${r.id})" class="text-red-700 hover:text-red-900 underline text-xs font-medium">Delete</button>` : (r.delete_reason || '-')}</td>
     </tr>`;
-  }).join("") || `<tr><td colspan="10" class="p-4 text-center text-slate-400">No entries found for FY ${fy}.</td></tr>`;
+  }).join("") || `<tr><td colspan="10" class="p-6 text-center text-slate-400">No entries found for FY ${fy}.</td></tr>`;
 }
 
 let duesCache = {};
@@ -1130,15 +1225,15 @@ async function loadPaymentsView() {
   document.getElementById("payTable").innerHTML = pays.map(p => {
     deleteSummaryCache[`payment_${p.id}`] = `Payment #${p.id} — ${p.customer_name} (${p.contract_id}) | Date: ${p.payment_date} | ₹ ${fmt(p.amount)}`;
     return `
-    <tr class="border-b ${p.is_deleted ? 'bg-red-50 text-slate-400' : ''}">
-      <td class="p-2">${p.payment_date}</td><td class="p-2 font-medium">${p.customer_name}</td>
-      <td class="p-2">${p.contract_id}</td><td class="p-2">${p.invoice_number || '-'}</td>
-      <td class="p-2">${p.payment_mode}</td><td class="p-2">${p.reference_no || '-'}</td>
-      <td class="p-2 text-right font-semibold ${p.is_deleted ? 'line-through' : 'text-green-700'}">₹ ${fmt(p.amount)}</td>
-      <td class="p-2">${p.entered_by}</td>
-      <td class="p-2">${!p.is_deleted && isSup ? `<button onclick="openDeleteByKey('payment', ${p.id})" class="text-red-700 underline text-xs">Delete</button>` : (p.delete_reason || '-')}</td>
+    <tr class="hover:bg-slate-50 ${p.is_deleted ? 'bg-red-50/70 text-slate-400' : ''}">
+      <td class="p-3">${p.payment_date}</td><td class="p-3 font-medium text-slate-900">${p.customer_name}</td>
+      <td class="p-3 font-mono text-xs">${p.contract_id}</td><td class="p-3">${p.invoice_number || '-'}</td>
+      <td class="p-3">${p.payment_mode}</td><td class="p-3">${p.reference_no || '-'}</td>
+      <td class="p-3 text-right font-semibold ${p.is_deleted ? 'line-through' : 'text-emerald-700'}">₹ ${fmt(p.amount)}</td>
+      <td class="p-3">${p.entered_by}</td>
+      <td class="p-3">${!p.is_deleted && isSup ? `<button onclick="openDeleteByKey('payment', ${p.id})" class="text-red-700 hover:text-red-900 underline text-xs font-medium">Delete</button>` : (p.delete_reason || '-')}</td>
     </tr>`;
-  }).join("") || `<tr><td colspan="9" class="p-4 text-center text-slate-400">No payments recorded for FY ${fy}</td></tr>`;
+  }).join("") || `<tr><td colspan="9" class="p-6 text-center text-slate-400">No payments recorded for FY ${fy}</td></tr>`;
 }
 
 function updateCustomerBalancePreview() {
@@ -1163,7 +1258,7 @@ document.getElementById("payForm").onsubmit = async (e) => {
   try {
     await api("/api/payments", { method: "POST", body: fd });
     document.getElementById("payMsg").textContent = "Payment saved successfully!";
-    document.getElementById("payMsg").className = "mt-2 text-sm text-green-700 font-medium";
+    document.getElementById("payMsg").className = "mt-2 text-sm text-emerald-700 font-medium";
     document.getElementById("payAmount").value = "";
     document.getElementById("payRef").value = "";
     loadPaymentsView();
@@ -1190,7 +1285,7 @@ document.getElementById("payUploadForm").onsubmit = async (e) => {
   try {
     const res = await (await api("/api/payments/upload", { method: "POST", body: fd })).json();
     msg.textContent = res.message;
-    msg.className = "mt-3 text-sm text-green-700 font-medium whitespace-pre-line";
+    msg.className = "mt-3 text-sm text-emerald-700 font-medium whitespace-pre-line";
     document.getElementById("payUploadForm").reset();
     loadPaymentsView();
   } catch (err) {
@@ -1212,18 +1307,18 @@ function duesQueryStr() {
 async function loadDues() {
   const data = await (await api("/api/reports/dues?" + duesQueryStr())).json();
   document.getElementById("duesSummary").innerHTML = `
-    <div class="bg-slate-50 p-3 rounded border">Total Billed: <b>₹ ${fmt(data.summary.total_billed)}</b></div>
-    <div class="bg-green-50 p-3 rounded border">Total Paid: <b>₹ ${fmt(data.summary.total_paid)}</b></div>
-    <div class="bg-red-50 p-3 rounded border text-red-800">Net Dues: <b>₹ ${fmt(data.summary.total_dues)}</b></div>
+    <div class="bg-slate-50 p-3.5 rounded-xl border border-slate-200">Total Billed: <b class="text-slate-900">₹ ${fmt(data.summary.total_billed)}</b></div>
+    <div class="bg-emerald-50 p-3.5 rounded-xl border border-emerald-200 text-emerald-900">Total Paid: <b>₹ ${fmt(data.summary.total_paid)}</b></div>
+    <div class="bg-red-50 p-3.5 rounded-xl border border-red-200 text-red-800">Net Dues: <b>₹ ${fmt(data.summary.total_dues)}</b></div>
   `;
   document.getElementById("duesTable").innerHTML = data.rows.map(r => `
-    <tr class="border-b">
-      <td class="p-2 font-medium">${r.customer_name}</td><td class="p-2">${r.customer_id}</td>
-      <td class="p-2">${r.contract_id}</td><td class="p-2">${r.category || '-'}</td><td class="p-2">${r.account_type || '-'}</td>
-      <td class="p-2 text-right">${fmtInt(r.total_articles)}</td>
-      <td class="p-2 text-right">₹ ${fmt(r.total_billed)}</td>
-      <td class="p-2 text-right text-green-700">₹ ${fmt(r.total_paid)}</td>
-      <td class="p-2 text-right font-bold ${r.dues > 0 ? 'text-red-700' : 'text-slate-700'}">₹ ${fmt(r.dues)}</td>
+    <tr class="hover:bg-slate-50">
+      <td class="p-3 font-medium text-slate-900">${r.customer_name}</td><td class="p-3">${r.customer_id}</td>
+      <td class="p-3 font-mono text-xs">${r.contract_id}</td><td class="p-3">${r.category || '-'}</td><td class="p-3">${r.account_type || '-'}</td>
+      <td class="p-3 text-right">${fmtInt(r.total_articles)}</td>
+      <td class="p-3 text-right">₹ ${fmt(r.total_billed)}</td>
+      <td class="p-3 text-right text-emerald-700 font-medium">₹ ${fmt(r.total_paid)}</td>
+      <td class="p-3 text-right font-bold ${r.dues > 0 ? 'text-red-700' : 'text-slate-700'}">₹ ${fmt(r.dues)}</td>
     </tr>
   `).join("");
 }
@@ -1247,25 +1342,25 @@ async function loadCustomReport() {
   const data = await (await api("/api/reports/custom?" + customQueryStr())).json();
   const tbl = document.getElementById("customTable");
   if (data.group_by === "mail_type") {
-    tbl.innerHTML = `<thead class="bg-slate-50 border-b"><tr><th class="p-2">Mail Type</th><th class="p-2 text-right">Base Revenue (Rs.)</th></tr></thead>
-      <tbody>${data.rows.map(r => `<tr class="border-b"><td class="p-2 font-medium">${r.group_label}</td><td class="p-2 text-right font-semibold">₹ ${fmt(r.revenue)}</td></tr>`).join("")}</tbody>`;
+    tbl.innerHTML = `<thead class="bg-slate-100/80 text-slate-600 uppercase text-[11px] tracking-wider"><tr><th class="p-3">Mail Type</th><th class="p-3 text-right">Base Revenue (Rs.)</th></tr></thead>
+      <tbody class="divide-y divide-slate-100">${data.rows.map(r => `<tr class="hover:bg-slate-50"><td class="p-3 font-medium">${r.group_label}</td><td class="p-3 text-right font-semibold">₹ ${fmt(r.revenue)}</td></tr>`).join("")}</tbody>`;
     return;
   }
-  tbl.innerHTML = `<thead class="bg-slate-50 border-b">
+  tbl.innerHTML = `<thead class="bg-slate-100/80 text-slate-600 uppercase text-[11px] tracking-wider">
     <tr>
-      <th class="p-2">Group</th><th class="p-2 text-right">Invoices</th><th class="p-2 text-right">Articles</th>
-      <th class="p-2 text-right">Total Amount</th><th class="p-2 text-right">Base Tariff</th>
-      <th class="p-2 text-right">Total GST</th><th class="p-2 text-right">Discount</th>
+      <th class="p-3">Group</th><th class="p-3 text-right">Invoices</th><th class="p-3 text-right">Articles</th>
+      <th class="p-3 text-right">Total Amount</th><th class="p-3 text-right">Base Tariff</th>
+      <th class="p-3 text-right">Total GST</th><th class="p-3 text-right">Discount</th>
     </tr>
-  </thead><tbody>${data.rows.map(r => `
-    <tr class="border-b">
-      <td class="p-2 font-medium">${r.group_label}</td>
-      <td class="p-2 text-right">${r.invoice_count}</td>
-      <td class="p-2 text-right">${fmtInt(r.articles)}</td>
-      <td class="p-2 text-right font-bold">₹ ${fmt(r.total_amount)}</td>
-      <td class="p-2 text-right">₹ ${fmt(r.base_tariff)}</td>
-      <td class="p-2 text-right">₹ ${fmt(r.total_gst)}</td>
-      <td class="p-2 text-right">₹ ${fmt(r.total_discount)}</td>
+  </thead><tbody class="divide-y divide-slate-100">${data.rows.map(r => `
+    <tr class="hover:bg-slate-50">
+      <td class="p-3 font-medium text-slate-900">${r.group_label}</td>
+      <td class="p-3 text-right">${r.invoice_count}</td>
+      <td class="p-3 text-right">${fmtInt(r.articles)}</td>
+      <td class="p-3 text-right font-bold">₹ ${fmt(r.total_amount)}</td>
+      <td class="p-3 text-right">₹ ${fmt(r.base_tariff)}</td>
+      <td class="p-3 text-right">₹ ${fmt(r.total_gst)}</td>
+      <td class="p-3 text-right">₹ ${fmt(r.total_discount)}</td>
     </tr>`).join("")}</tbody>`;
 }
 
