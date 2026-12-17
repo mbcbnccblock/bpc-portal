@@ -108,8 +108,8 @@
             <input id="saUserFull" type="text" required placeholder="e.g. Supervisor Kolkata BPC" class="w-full border rounded-lg px-3 py-2 text-sm" />
           </div>
           <div>
-            <label class="block text-xs font-medium mb-1">Password (min 6 chars)</label>
-            <input id="saUserPass" type="password" minlength="6" required class="w-full border rounded-lg px-3 py-2 text-sm" />
+            <label class="block text-xs font-medium mb-1">Default Password</label>
+            <input id="saUserPass" type="text" value="Dop@1234" minlength="6" required class="w-full border rounded-lg px-3 py-2 text-sm font-mono bg-slate-50" />
           </div>
           <div class="sm:col-span-2">
             <button class="bg-slate-900 hover:bg-slate-800 text-white font-semibold py-2 px-4 rounded-lg text-sm">Create User</button>
@@ -1010,6 +1010,7 @@ document.getElementById("saUserForm").onsubmit = async (e) => {
     msg.textContent = res.message;
     msg.className = "text-xs text-green-700 font-medium";
     document.getElementById("saUserForm").reset();
+    document.getElementById("saUserPass").value = "Dop@1234";
     loadSuperAdmin();
   } catch (err) {
     msg.textContent = err.message;
@@ -1031,7 +1032,7 @@ async function toggleOfficeUser(userId) {
 
 async function resetOfficeUserPwd(userId) {
   const u = saUserCache[userId];
-  const pwd = prompt(`Enter new password for '${u ? u.username : userId}' (min 6 characters):`);
+  const pwd = prompt(`Enter new password for '${u ? u.username : userId}' (min 6 characters):`, "Dop@1234");
   if (!pwd) return;
   const fd = new FormData();
   fd.append("new_password", pwd);
