@@ -43,7 +43,7 @@
   </div>
 </div>
 
-<!-- SUPER ADMIN PORTAL (Hidden unless superadmin logs in) -->
+<!-- SUPER ADMIN PORTAL -->
 <div id="superAdminView" class="hidden">
   <header class="bg-slate-900 text-white shadow-md">
     <div class="max-w-7xl mx-auto px-4 py-3.5 flex flex-wrap items-center justify-between gap-3">
@@ -154,7 +154,7 @@
 </div>
 
 <!-- EDIT OFFICE MODAL -->
-<div id="saEditOfficeModal" class="hidden fixed inset-0 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4 z-50">
+<div id="saEditOfficeModal" class="hidden fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-50">
   <div class="bg-white rounded-2xl shadow-xl p-6 w-full max-w-md">
     <div class="flex items-center justify-between mb-4">
       <h3 class="text-lg font-bold text-slate-800">Edit Office Code / Name</h3>
@@ -211,7 +211,7 @@
     </div>
   </header>
 
-  <nav class="bg-white border-b border-slate-200 sticky top-0 z-30 shadow-2xs">
+  <nav class="bg-white border-b border-slate-200 sticky top-0 z-30">
     <div class="max-w-7xl mx-auto px-4 flex flex-wrap gap-1.5 py-2.5 text-xs sm:text-sm font-medium">
       <button onclick="showTab('dashboard')" class="tab-btn flex items-center gap-1.5 px-3.5 py-2 rounded-xl transition" data-tab="dashboard">
         <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M3 13h8V3H3v10zm0 8h8v-6H3v6zm10 0h8V11h-8v10zm0-18v6h8V3h-8z"/></svg>
@@ -246,7 +246,7 @@
     <section id="tab-dashboard" class="tab-panel space-y-6">
       <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4" id="dashCards"></div>
       <div class="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
-        <div class="px-5 py-4 border-b border-slate-100 flex items-center justify-between">
+        <div class="px-5 py-4 border-b border-slate-100">
           <h2 class="font-semibold text-slate-800">Month-wise Revenue & Articles Summary</h2>
         </div>
         <div class="overflow-x-auto">
@@ -262,7 +262,6 @@
 
     <!-- MONTHLY BILL UPLOAD -->
     <section id="tab-upload" class="tab-panel hidden space-y-6">
-      <!-- Option 1: PDF Bills -->
       <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-6">
         <div class="flex items-start gap-3 mb-4">
           <div class="bg-red-100 text-red-700 p-2.5 rounded-xl shrink-0">
@@ -270,12 +269,12 @@
           </div>
           <div>
             <h2 class="font-bold text-lg text-slate-900">Upload Customer PDF Bills (.pdf)</h2>
-            <p class="text-xs text-slate-500 mt-0.5">Automatically extracts Customer, Contract, Invoice, Month, Articles, Product-wise Revenue, Rounded Discounts & GST. PDFs are not saved on server.</p>
+            <p class="text-xs text-slate-500 mt-0.5">Automatically extracts Customer, Contract, Invoice, Month, Articles, Product-wise Revenue (Cols A–Z), Rounded Discounts & GST. PDFs are not saved on server.</p>
           </div>
         </div>
         <form id="pdfUploadForm" class="bg-slate-50/80 border-2 border-dashed border-slate-300 hover:border-red-400 rounded-xl p-4 grid grid-cols-1 md:grid-cols-4 gap-4 items-end transition">
           <div class="md:col-span-3">
-            <label class="block text-xs font-semibold text-slate-600 mb-1.5">Select DOP IT 2.0 Customer Bill PDFs (single or multiple)</label>
+            <label class="block text-xs font-semibold text-slate-600 mb-1.5">Select Customer Bill PDFs (single or multiple)</label>
             <input id="pdfFiles" type="file" accept=".pdf" multiple required class="w-full bg-white border border-slate-300 rounded-lg px-3 py-2 text-sm" />
           </div>
           <button id="pdfUploadBtn" class="bg-red-700 hover:bg-red-800 text-white font-semibold py-2.5 px-4 rounded-xl text-sm shadow-sm transition">Parse & Save PDFs</button>
@@ -296,7 +295,6 @@
         </div>
       </div>
 
-      <!-- Option 2: Excel Upload -->
       <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-6">
         <div class="flex items-start gap-3 mb-4">
           <div class="bg-emerald-100 text-emerald-700 p-2.5 rounded-xl shrink-0">
@@ -304,7 +302,7 @@
           </div>
           <div>
             <h2 class="font-bold text-lg text-slate-900">Upload Monthly Consolidated Excel (.xlsx)</h2>
-            <p class="text-xs text-slate-500 mt-0.5">Upload consolidated monthly Excel workbook with GL-coded columns.</p>
+            <p class="text-xs text-slate-500 mt-0.5">Imports all Columns A to Z (Customer, Mail-Type Base Tariffs, CGST/SGST/IGST, Discounts).</p>
           </div>
         </div>
         <form id="uploadForm" class="bg-slate-50/80 border border-slate-200 rounded-xl p-4 grid grid-cols-1 md:grid-cols-4 gap-4 items-end">
@@ -334,11 +332,10 @@
         <p id="uploadMsg" class="mt-3 text-sm"></p>
       </div>
 
-      <!-- Supervisor Month Reset Option -->
       <div id="supUploadMonthReset" class="hidden bg-red-50/70 rounded-2xl border border-red-200 p-5 flex flex-wrap items-center justify-between gap-4">
         <div>
           <h3 class="font-bold text-red-900 text-sm">Supervisor Control: Delete Entire Month Data</h3>
-          <p class="text-xs text-red-700 mt-0.5">Need to clear and re-upload an entire month's bills? Use strict supervisor authorization to remove a full month.</p>
+          <p class="text-xs text-red-700 mt-0.5">Clear and re-upload an entire month's bills under strict supervisor authorization.</p>
         </div>
         <button type="button" onclick="openDeleteMonthModal('upload')" class="bg-red-700 hover:bg-red-800 text-white text-xs font-semibold px-4 py-2.5 rounded-xl shadow-sm transition">
           Delete Whole Month
@@ -346,13 +343,13 @@
       </div>
     </section>
 
-    <!-- BILLING ENTRIES / INVOICES -->
+    <!-- BILLING ENTRIES / INVOICES (NO ID COLUMN) -->
     <section id="tab-entries" class="tab-panel hidden space-y-4">
       <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-5">
         <div class="flex flex-wrap items-center justify-between gap-2 mb-4">
           <div>
             <h2 class="font-bold text-lg text-slate-900">Individual Billing Entries / Invoices</h2>
-            <p class="text-xs text-slate-500">Search entries or remove an incorrect invoice / entire month under Supervisor Control.</p>
+            <p class="text-xs text-slate-500">Search entries or delete an incorrect invoice / entire month under Supervisor Control.</p>
           </div>
           <button id="delMonthBtn" type="button" onclick="openDeleteMonthModal('entries')" class="hidden bg-red-600 hover:bg-red-700 text-white text-xs font-semibold px-3.5 py-2 rounded-xl shadow-sm transition">
             Delete Whole Month
@@ -389,7 +386,7 @@
           <table class="w-full text-xs sm:text-sm text-left tabular-nums">
             <thead class="bg-slate-100/80 text-slate-600 uppercase text-[11px] tracking-wider">
               <tr>
-                <th class="p-3">ID</th><th class="p-3">Month</th><th class="p-3">Customer</th>
+                <th class="p-3">Month</th><th class="p-3">Customer</th>
                 <th class="p-3">Contract ID</th><th class="p-3">Cat / Type</th><th class="p-3">Invoice No.</th>
                 <th class="p-3 text-right">Articles</th><th class="p-3 text-right">Amount (Rs.)</th>
                 <th class="p-3">Status</th><th class="p-3">Action</th>
@@ -449,7 +446,7 @@
         <div class="flex flex-wrap items-center justify-between gap-3 mb-4">
           <div>
             <h2 class="font-bold text-lg text-slate-900">Bulk Upload BNPL Payments via Excel (.xlsx)</h2>
-            <p class="text-xs text-slate-500">Download the template first (includes active BNPL Contract IDs & format instructions).</p>
+            <p class="text-xs text-slate-500">Mandatory columns (<span class="text-red-700 font-semibold">*</span>) are highlighted in Red in the template, with active Contract IDs on Sheet 2.</p>
           </div>
           <button type="button" onclick="downloadPaymentTemplate()" class="bg-slate-800 hover:bg-slate-900 text-white text-xs font-semibold px-4 py-2 rounded-xl shadow-sm transition">
             Download Excel Template
@@ -549,18 +546,29 @@
       </div>
     </section>
 
-    <!-- CUSTOM REPORT BUILDER -->
+    <!-- PIVOT-STYLE CUSTOM REPORT BUILDER (ALL A-Z COLUMNS) -->
     <section id="tab-custom" class="tab-panel hidden space-y-4">
-      <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-6 space-y-4">
-        <h2 class="font-bold text-lg text-slate-900">Custom Report Builder (Customer, Mail Type, Articles, Revenue)</h2>
-        <div class="grid grid-cols-1 md:grid-cols-3 lg:grid-cols-6 gap-3">
+      <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-6 space-y-5">
+        <div class="flex flex-wrap items-center justify-between gap-2">
           <div>
-            <label class="block text-xs font-semibold text-slate-600 mb-1">Group By</label>
-            <select id="custGroup" class="w-full border border-slate-300 rounded-lg px-2.5 py-2 text-sm">
-              <option value="customer">Customer</option>
+            <h2 class="font-bold text-lg text-slate-900">Custom Pivot Report Builder (All Columns A–Z)</h2>
+            <p class="text-xs text-slate-500">Filter by Month, Category, Type, Mail Type & choose exact Columns A–Z to view, sort, and export with Grand Totals.</p>
+          </div>
+          <div class="flex gap-2">
+            <button onclick="loadCustomReport()" class="bg-red-700 hover:bg-red-800 text-white px-4 py-2 rounded-xl text-sm font-semibold shadow-sm transition">Run Pivot Report</button>
+            <button onclick="exportCustomReport()" class="bg-emerald-700 hover:bg-emerald-800 text-white px-4 py-2 rounded-xl text-sm font-semibold shadow-sm transition">Export Excel</button>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3">
+          <div>
+            <label class="block text-xs font-semibold text-slate-600 mb-1">Pivot Group By (Rows)</label>
+            <select id="custGroup" class="w-full border border-slate-300 rounded-lg px-2.5 py-2 text-sm font-medium">
+              <option value="detailed">Individual Rows (A–Z)</option>
+              <option value="customer">Customer (Merged)</option>
               <option value="contract">Contract ID</option>
               <option value="month">Month</option>
-              <option value="mail_type">Mail Type</option>
+              <option value="mail_type">Mail Type Summary</option>
               <option value="category">Category (SP/BP/R)</option>
               <option value="account_type">Account Type</option>
             </select>
@@ -568,13 +576,13 @@
           <div>
             <label class="block text-xs font-semibold text-slate-600 mb-1">Category</label>
             <select id="custCat" class="w-full border border-slate-300 rounded-lg px-2.5 py-2 text-sm">
-              <option value="ALL">All</option><option>SP</option><option>BP</option><option>R</option>
+              <option value="ALL">All Categories</option><option>SP</option><option>BP</option><option>R</option>
             </select>
           </div>
           <div>
             <label class="block text-xs font-semibold text-slate-600 mb-1">Account Type</label>
             <select id="custType" class="w-full border border-slate-300 rounded-lg px-2.5 py-2 text-sm">
-              <option value="ALL">All</option><option>BNPL</option><option>Advance</option><option>Advance COD</option>
+              <option value="ALL">All Types</option><option>BNPL</option><option>Advance</option><option>Advance COD</option>
             </select>
           </div>
           <div>
@@ -595,23 +603,48 @@
             </select>
           </div>
           <div>
-            <label class="block text-xs font-semibold text-slate-600 mb-1">Customer Search</label>
-            <input id="custSearch" type="text" placeholder="Name / ID / Contract" class="w-full border border-slate-300 rounded-lg px-2.5 py-2 text-sm" />
+            <label class="block text-xs font-semibold text-slate-600 mb-1">Customer / Invoice Search</label>
+            <input id="custSearch" type="text" placeholder="Name / ID / Contract / Inv" class="w-full border border-slate-300 rounded-lg px-2.5 py-2 text-sm" />
           </div>
-          <div>
-            <label class="block text-xs font-semibold text-slate-600 mb-1">Months (comma-sep)</label>
-            <input id="custMonths" type="text" placeholder="e.g. October,November" class="w-full border border-slate-300 rounded-lg px-2.5 py-2 text-sm" />
+          <div class="flex items-end pb-2">
+            <label class="flex items-center gap-2 text-xs font-semibold text-slate-700 cursor-pointer">
+              <input id="custOnlyBilled" type="checkbox" class="rounded text-red-700" /> Hide Zero-Billing Rows
+            </label>
           </div>
         </div>
-        <div class="flex gap-2">
-          <button onclick="loadCustomReport()" class="bg-red-700 hover:bg-red-800 text-white px-4 py-2 rounded-xl text-sm font-semibold shadow-sm transition">Run Report</button>
-          <button onclick="exportCustomReport()" class="bg-emerald-700 hover:bg-emerald-800 text-white px-4 py-2 rounded-xl text-sm font-semibold shadow-sm transition">Export Excel</button>
+
+        <div class="bg-slate-50 rounded-xl border border-slate-200 p-3.5">
+          <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
+            <span class="text-xs font-bold uppercase tracking-wide text-slate-600">Select Month(s)</span>
+            <div class="space-x-2 text-xs">
+              <button type="button" onclick="toggleAllPivotMonths(true)" class="text-red-700 font-semibold hover:underline">All</button>
+              <button type="button" onclick="toggleAllPivotMonths(false)" class="text-slate-600 hover:underline">Clear</button>
+            </div>
+          </div>
+          <div id="pivotMonthsBox" class="flex flex-wrap gap-2"></div>
+        </div>
+
+        <div id="pivotColPickerWrap" class="bg-slate-50 rounded-xl border border-slate-200 p-3.5">
+          <div class="flex flex-wrap items-center justify-between gap-2 mb-2.5">
+            <span class="text-xs font-bold uppercase tracking-wide text-slate-600">Pivot Columns to Display & Export (Cols A–Z)</span>
+            <div class="flex flex-wrap gap-2 text-[11px]">
+              <button type="button" onclick="applyColPreset('all')" class="px-2.5 py-1 rounded-lg bg-slate-800 text-white font-medium">All A–Z</button>
+              <button type="button" onclick="applyColPreset('summary')" class="px-2.5 py-1 rounded-lg bg-white border border-slate-300 hover:bg-slate-100 font-medium">Summary Only</button>
+              <button type="button" onclick="applyColPreset('mail')" class="px-2.5 py-1 rounded-lg bg-white border border-slate-300 hover:bg-slate-100 font-medium">Mail Types</button>
+              <button type="button" onclick="applyColPreset('taxdisc')" class="px-2.5 py-1 rounded-lg bg-white border border-slate-300 hover:bg-slate-100 font-medium">GST & Discounts</button>
+            </div>
+          </div>
+          <div id="pivotColsBox" class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 lg:grid-cols-6 gap-1.5 text-xs"></div>
         </div>
       </div>
 
       <div class="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
-        <div class="overflow-x-auto">
-          <table class="w-full text-xs sm:text-sm text-left tabular-nums" id="customTable"></table>
+        <div class="px-4 py-2.5 bg-slate-50 border-b border-slate-100 flex items-center justify-between text-xs text-slate-500">
+          <span id="customRowCount">Click "Run Pivot Report" to load data.</span>
+          <span>Tip: Click any column header to sort</span>
+        </div>
+        <div class="overflow-x-auto max-h-[65vh]">
+          <table class="w-full text-xs text-left tabular-nums whitespace-nowrap" id="customTable"></table>
         </div>
       </div>
     </section>
@@ -620,7 +653,7 @@
 </div>
 
 <!-- CHANGE PASSWORD MODAL -->
-<div id="changePwdModal" class="hidden fixed inset-0 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4 z-50">
+<div id="changePwdModal" class="hidden fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-50">
   <div class="bg-white rounded-2xl shadow-xl p-6 w-full max-w-sm">
     <div class="flex items-center justify-between mb-4">
       <h3 class="text-lg font-bold text-slate-800">Change Password</h3>
@@ -648,8 +681,8 @@
   </div>
 </div>
 
-<!-- STRICT SUPERVISOR DELETE MODAL (Entry / Payment / Whole Month) -->
-<div id="supDeleteModal" class="hidden fixed inset-0 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4 z-50">
+<!-- STRICT SUPERVISOR DELETE MODAL -->
+<div id="supDeleteModal" class="hidden fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-50">
   <div class="bg-white rounded-2xl shadow-xl p-6 w-full max-w-md border-t-4 border-red-700">
     <div class="flex items-center justify-between mb-3">
       <span class="text-xs font-bold uppercase tracking-wide bg-red-100 text-red-800 px-2.5 py-1 rounded-full">Strict Supervisor Control</span>
@@ -700,6 +733,73 @@ let currentUser = JSON.parse(localStorage.getItem("bpc_user") || "null");
 
 const fmt = (n) => Number(n || 0).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const fmtInt = (n) => Number(n || 0).toLocaleString("en-IN");
+
+const FY_MONTHS = ["April","May","June","July","August","September","October","November","December","January","February","March"];
+const PIVOT_COL_DEFS = [
+  { key: "month_name", label: "Month", num: false, def: false },
+  { key: "customer_name", label: "Customer Name", num: false, def: true },
+  { key: "category", label: "Category", num: false, def: true },
+  { key: "customer_id", label: "Customer ID", num: false, def: true },
+  { key: "contract_id", label: "Contract ID", num: false, def: true },
+  { key: "account_type", label: "Type", num: false, def: true },
+  { key: "invoice_number", label: "Invoice Number", num: false, def: true },
+  { key: "invoice_count", label: "Invoices", num: true, def: false },
+  { key: "articles", label: "Articles", num: true, def: true },
+  { key: "total_amount", label: "Amount (Rs.)", num: true, def: true },
+  { key: "base_tariff", label: "Base Tariff (Rs.)", num: true, def: true },
+  { key: "rev_24_sp_doc", label: "24 SPEEDPOST DOC", num: true, def: true },
+  { key: "rev_24_sp_parcel", label: "24 SPEEDPOST PARCEL", num: true, def: true },
+  { key: "rev_24_spp_parspl", label: "24 SPP PARSPL", num: true, def: true },
+  { key: "rev_48_sp_doc", label: "48 SPEEDPOST DOC", num: true, def: true },
+  { key: "rev_business_parcel", label: "BUSINESS PARCEL", num: true, def: true },
+  { key: "rev_fgn_air_parcel", label: "FGN AIR PARCEL", num: true, def: true },
+  { key: "rev_fgn_sp_doc", label: "FGN SP DOCUMENT", num: true, def: true },
+  { key: "rev_fgn_sp_merch", label: "FGN SP MERCHANDISE", num: true, def: true },
+  { key: "rev_parcel", label: "PARCEL", num: true, def: true },
+  { key: "rev_sp_inland_doc", label: "SP INLAND DOC", num: true, def: true },
+  { key: "rev_sp_inland_parcel", label: "SP INLAND PARCEL", num: true, def: true },
+  { key: "cgst", label: "CGST", num: true, def: true },
+  { key: "sgst", label: "SGST", num: true, def: true },
+  { key: "igst", label: "IGST", num: true, def: true },
+  { key: "total_gst", label: "Total GST", num: true, def: false },
+  { key: "disc_business_parcel", label: "DISC BUSINESS PARCEL", num: true, def: true },
+  { key: "disc_sp_inland_doc", label: "DISC SP INLAND DOC", num: true, def: true },
+  { key: "disc_sp_inland_parcel", label: "DISC SP INLAND PARCEL", num: true, def: true },
+  { key: "total_discount", label: "Total Discount", num: true, def: false },
+];
+
+function initPivotControls() {
+  document.getElementById("pivotMonthsBox").innerHTML = FY_MONTHS.map(m => `
+    <label class="inline-flex items-center gap-1.5 bg-white border border-slate-200 px-2.5 py-1 rounded-lg text-xs cursor-pointer hover:border-red-400">
+      <input type="checkbox" class="pm-chk rounded text-red-700" value="${m}" checked /> ${m.slice(0, 3)}
+    </label>
+  `).join("");
+
+  document.getElementById("pivotColsBox").innerHTML = PIVOT_COL_DEFS.map(c => `
+    <label class="inline-flex items-center gap-1.5 bg-white border border-slate-200 px-2 py-1 rounded-lg cursor-pointer hover:border-red-400 truncate">
+      <input type="checkbox" class="pc-chk rounded text-red-700" value="${c.key}" ${c.def ? "checked" : ""} onchange="renderCustomTable()" />
+      <span class="truncate" title="${c.label}">${c.label}</span>
+    </label>
+  `).join("");
+}
+
+function toggleAllPivotMonths(checked) {
+  document.querySelectorAll(".pm-chk").forEach(cb => cb.checked = checked);
+}
+
+function applyColPreset(preset) {
+  const summaryKeys = new Set(["customer_name","category","customer_id","contract_id","account_type","invoice_count","articles","total_amount","base_tariff","total_gst","total_discount"]);
+  const mailKeys = new Set(["customer_name","category","articles","total_amount","base_tariff","rev_24_sp_doc","rev_24_sp_parcel","rev_24_spp_parspl","rev_48_sp_doc","rev_business_parcel","rev_fgn_air_parcel","rev_fgn_sp_doc","rev_fgn_sp_merch","rev_parcel","rev_sp_inland_doc","rev_sp_inland_parcel"]);
+  const taxDiscKeys = new Set(["customer_name","category","contract_id","invoice_number","articles","total_amount","base_tariff","cgst","sgst","igst","total_gst","disc_business_parcel","disc_sp_inland_doc","disc_sp_inland_parcel","total_discount"]);
+
+  document.querySelectorAll(".pc-chk").forEach(cb => {
+    if (preset === "all") cb.checked = true;
+    else if (preset === "summary") cb.checked = summaryKeys.has(cb.value);
+    else if (preset === "mail") cb.checked = mailKeys.has(cb.value);
+    else if (preset === "taxdisc") cb.checked = taxDiscKeys.has(cb.value);
+  });
+  renderCustomTable();
+}
 
 async function api(url, opts = {}) {
   opts.headers = opts.headers || {};
@@ -1054,6 +1154,7 @@ function initApp() {
     document.getElementById("delMonthBtn").classList.remove("hidden");
     document.getElementById("supUploadMonthReset").classList.remove("hidden");
   }
+  initPivotControls();
   document.getElementById("payDate").valueAsDate = new Date();
   document.getElementById("globalFY").onchange = () => showTab(activeTab);
   showTab("dashboard");
@@ -1188,10 +1289,9 @@ async function loadEntries() {
   const isSup = currentUser.role === "supervisor";
 
   document.getElementById("entriesTable").innerHTML = rows.map(r => {
-    deleteSummaryCache[`record_${r.id}`] = `Entry #${r.id} — ${r.customer_name} (${r.contract_id}) | ${r.month_name} ${r.financial_year} | Inv: ${r.invoice_number || 'N/A'} | ₹ ${fmt(r.amount)}`;
+    deleteSummaryCache[`record_${r.id}`] = `${r.customer_name} (${r.contract_id}) | ${r.month_name} ${r.financial_year} | Inv: ${r.invoice_number || 'N/A'} | ₹ ${fmt(r.amount)}`;
     return `
     <tr class="hover:bg-slate-50 ${r.is_deleted ? 'bg-red-50/70 text-slate-400' : ''}">
-      <td class="p-3">#${r.id}</td>
       <td class="p-3">${r.month_name}</td>
       <td class="p-3 font-medium text-slate-900">${r.customer_name}</td>
       <td class="p-3 font-mono text-xs">${r.contract_id}</td>
@@ -1202,7 +1302,7 @@ async function loadEntries() {
       <td class="p-3"><span class="px-2 py-0.5 rounded-full text-xs font-medium ${r.is_deleted ? 'bg-red-200 text-red-900' : 'bg-emerald-100 text-emerald-800'}">${r.is_deleted ? 'DELETED' : 'ACTIVE'}</span></td>
       <td class="p-3">${!r.is_deleted && isSup ? `<button onclick="openDeleteByKey('record', ${r.id})" class="text-red-700 hover:text-red-900 underline text-xs font-medium">Delete</button>` : (r.delete_reason || '-')}</td>
     </tr>`;
-  }).join("") || `<tr><td colspan="10" class="p-6 text-center text-slate-400">No entries found for FY ${fy}.</td></tr>`;
+  }).join("") || `<tr><td colspan="9" class="p-6 text-center text-slate-400">No entries found for FY ${fy}.</td></tr>`;
 }
 
 let duesCache = {};
@@ -1327,6 +1427,20 @@ function exportDues() {
   downloadExcel(`/api/reports/dues/export?${duesQueryStr()}`, "Dues_Report.xlsx");
 }
 
+// ---------------- PIVOT-STYLE CUSTOM REPORT BUILDER ----------------
+let lastCustomData = null;
+let pivotSortCol = null;
+let pivotSortAsc = false;
+
+function getSelectedMonths() {
+  const checked = Array.from(document.querySelectorAll(".pm-chk:checked")).map(c => c.value);
+  return checked.length === FY_MONTHS.length ? "" : checked.join(",");
+}
+
+function getSelectedColumns() {
+  return Array.from(document.querySelectorAll(".pc-chk:checked")).map(c => c.value);
+}
+
 function customQueryStr() {
   const fy = document.getElementById("globalFY").value;
   const g = document.getElementById("custGroup").value;
@@ -1334,38 +1448,120 @@ function customQueryStr() {
   const t = document.getElementById("custType").value;
   const m = document.getElementById("custMail").value;
   const q = encodeURIComponent(document.getElementById("custSearch").value);
-  const ms = encodeURIComponent(document.getElementById("custMonths").value);
-  return `financial_year=${fy}&group_by=${g}&category=${c}&account_type=${t}&mail_type=${m}&customer_query=${q}&months=${ms}`;
+  const ms = encodeURIComponent(getSelectedMonths());
+  const ob = document.getElementById("custOnlyBilled").checked;
+  const cols = encodeURIComponent(getSelectedColumns().join(","));
+  return `financial_year=${fy}&group_by=${g}&category=${c}&account_type=${t}&mail_type=${m}&customer_query=${q}&months=${ms}&only_billed=${ob}&columns=${cols}`;
 }
 
 async function loadCustomReport() {
-  const data = await (await api("/api/reports/custom?" + customQueryStr())).json();
-  const tbl = document.getElementById("customTable");
-  if (data.group_by === "mail_type") {
-    tbl.innerHTML = `<thead class="bg-slate-100/80 text-slate-600 uppercase text-[11px] tracking-wider"><tr><th class="p-3">Mail Type</th><th class="p-3 text-right">Base Revenue (Rs.)</th></tr></thead>
-      <tbody class="divide-y divide-slate-100">${data.rows.map(r => `<tr class="hover:bg-slate-50"><td class="p-3 font-medium">${r.group_label}</td><td class="p-3 text-right font-semibold">₹ ${fmt(r.revenue)}</td></tr>`).join("")}</tbody>`;
+  const checkedMonths = Array.from(document.querySelectorAll(".pm-chk:checked"));
+  if (checkedMonths.length === 0) {
+    alert("Please select at least one month.");
     return;
   }
-  tbl.innerHTML = `<thead class="bg-slate-100/80 text-slate-600 uppercase text-[11px] tracking-wider">
-    <tr>
-      <th class="p-3">Group</th><th class="p-3 text-right">Invoices</th><th class="p-3 text-right">Articles</th>
-      <th class="p-3 text-right">Total Amount</th><th class="p-3 text-right">Base Tariff</th>
-      <th class="p-3 text-right">Total GST</th><th class="p-3 text-right">Discount</th>
-    </tr>
-  </thead><tbody class="divide-y divide-slate-100">${data.rows.map(r => `
-    <tr class="hover:bg-slate-50">
-      <td class="p-3 font-medium text-slate-900">${r.group_label}</td>
-      <td class="p-3 text-right">${r.invoice_count}</td>
-      <td class="p-3 text-right">${fmtInt(r.articles)}</td>
-      <td class="p-3 text-right font-bold">₹ ${fmt(r.total_amount)}</td>
-      <td class="p-3 text-right">₹ ${fmt(r.base_tariff)}</td>
-      <td class="p-3 text-right">₹ ${fmt(r.total_gst)}</td>
-      <td class="p-3 text-right">₹ ${fmt(r.total_discount)}</td>
-    </tr>`).join("")}</tbody>`;
+  const data = await (await api("/api/reports/custom?" + customQueryStr())).json();
+  lastCustomData = data;
+  pivotSortCol = null;
+  document.getElementById("pivotColPickerWrap").classList.toggle("hidden", data.group_by === "mail_type");
+  renderCustomTable();
+}
+
+function sortPivotBy(colKey) {
+  if (!lastCustomData || !lastCustomData.rows) return;
+  if (pivotSortCol === colKey) pivotSortAsc = !pivotSortAsc;
+  else { pivotSortCol = colKey; pivotSortAsc = false; }
+
+  const isNum = colKey === "revenue" || PIVOT_COL_DEFS.find(c => c.key === colKey)?.num;
+  lastCustomData.rows.sort((a, b) => {
+    const va = a[colKey] ?? (isNum ? 0 : "");
+    const vb = b[colKey] ?? (isNum ? 0 : "");
+    if (isNum) return pivotSortAsc ? Number(va) - Number(vb) : Number(vb) - Number(va);
+    return pivotSortAsc ? String(va).localeCompare(String(vb)) : String(vb).localeCompare(String(va));
+  });
+  renderCustomTable();
+}
+
+function renderCustomTable() {
+  if (!lastCustomData) return;
+  const tbl = document.getElementById("customTable");
+  const rows = lastCustomData.rows || [];
+  document.getElementById("customRowCount").textContent = `Showing ${rows.length} row(s)`;
+
+  if (lastCustomData.group_by === "mail_type") {
+    const totArt = rows.reduce((s, r) => s + Number(r.articles || 0), 0);
+    const totRev = rows.reduce((s, r) => s + Number(r.revenue || 0), 0);
+    tbl.innerHTML = `
+      <thead class="bg-slate-100 text-slate-600 uppercase text-[11px] tracking-wider sticky top-0">
+        <tr>
+          <th class="p-3 cursor-pointer hover:bg-slate-200" onclick="sortPivotBy('group_label')">Mail Type</th>
+          <th class="p-3 text-right cursor-pointer hover:bg-slate-200" onclick="sortPivotBy('articles')">Articles</th>
+          <th class="p-3 text-right cursor-pointer hover:bg-slate-200" onclick="sortPivotBy('revenue')">Base Revenue (Rs.)</th>
+        </tr>
+      </thead>
+      <tbody class="divide-y divide-slate-100">
+        ${rows.map(r => `<tr class="hover:bg-slate-50"><td class="p-3 font-medium text-slate-900">${r.group_label}</td><td class="p-3 text-right">${fmtInt(r.articles)}</td><td class="p-3 text-right font-semibold">₹ ${fmt(r.revenue)}</td></tr>`).join("")}
+      </tbody>
+      <tfoot class="bg-slate-100 font-bold text-slate-900 border-t-2 border-slate-300 sticky bottom-0">
+        <tr><td class="p-3">GRAND TOTAL</td><td class="p-3 text-right">${fmtInt(totArt)}</td><td class="p-3 text-right">₹ ${fmt(totRev)}</td></tr>
+      </tfoot>`;
+    return;
+  }
+
+  const selectedKeys = getSelectedColumns();
+  const cols = PIVOT_COL_DEFS.filter(c => selectedKeys.includes(c.key));
+  if (cols.length === 0) {
+    tbl.innerHTML = `<tbody><tr><td class="p-6 text-center text-slate-400">Select at least one column above.</td></tr></tbody>`;
+    return;
+  }
+
+  const showGroupCol = ["month", "category", "account_type", "contract"].includes(lastCustomData.group_by) && !selectedKeys.includes("customer_name");
+  const headHtml = (showGroupCol ? `<th class="p-3 cursor-pointer hover:bg-slate-200" onclick="sortPivotBy('group_label')">Group</th>` : "")
+    + cols.map(c => {
+      const arrow = pivotSortCol === c.key ? (pivotSortAsc ? " ▲" : " ▼") : "";
+      return `<th class="p-3 ${c.num ? 'text-right' : ''} cursor-pointer hover:bg-slate-200 select-none" onclick="sortPivotBy('${c.key}')">${c.label}${arrow}</th>`;
+    }).join("");
+
+  const bodyHtml = rows.map(r => {
+    const tds = (showGroupCol ? `<td class="p-3 font-semibold text-slate-900">${r.group_label || '-'}</td>` : "")
+      + cols.map(c => {
+        if (c.num) {
+          const val = Number(r[c.key] || 0);
+          const txt = (c.key === "articles" || c.key === "invoice_count") ? fmtInt(val) : fmt(val);
+          const cls = c.key === "total_amount" ? "font-bold text-slate-900" : "";
+          return `<td class="p-3 text-right ${cls}">${txt}</td>`;
+        }
+        const txt = r[c.key] ? String(r[c.key]) : "-";
+        const cls = c.key === "customer_name" ? "font-medium text-slate-900" : "";
+        return `<td class="p-3 ${cls}">${txt}</td>`;
+      }).join("");
+    return `<tr class="hover:bg-slate-50">${tds}</tr>`;
+  }).join("") || `<tr><td colspan="${cols.length + (showGroupCol ? 1 : 0)}" class="p-6 text-center text-slate-400">No matching records found.</td></tr>`;
+
+  const footTds = (showGroupCol ? `<td class="p-3">GRAND TOTAL</td>` : "")
+    + cols.map((c, idx) => {
+      if (idx === 0 && !showGroupCol) return `<td class="p-3">GRAND TOTAL</td>`;
+      if (!c.num) return `<td class="p-3"></td>`;
+      const sum = rows.reduce((s, r) => s + Number(r[c.key] || 0), 0);
+      const txt = (c.key === "articles" || c.key === "invoice_count") ? fmtInt(sum) : "₹ " + fmt(sum);
+      return `<td class="p-3 text-right">${txt}</td>`;
+    }).join("");
+
+  tbl.innerHTML = `
+    <thead class="bg-slate-100 text-slate-600 uppercase text-[11px] tracking-wider sticky top-0 z-10">
+      <tr>${headHtml}</tr>
+    </thead>
+    <tbody class="divide-y divide-slate-100">${bodyHtml}</tbody>
+    <tfoot class="bg-slate-100 font-bold text-slate-900 border-t-2 border-slate-300 sticky bottom-0">${rows.length ? `<tr>${footTds}</tr>` : ""}</tfoot>`;
 }
 
 function exportCustomReport() {
-  downloadExcel(`/api/reports/custom/export?${customQueryStr()}`, "Custom_Report.xlsx");
+  const checkedMonths = Array.from(document.querySelectorAll(".pm-chk:checked"));
+  if (checkedMonths.length === 0) {
+    alert("Please select at least one month.");
+    return;
+  }
+  downloadExcel(`/api/reports/custom/export?${customQueryStr()}`, "Pivot_Report.xlsx");
 }
 
 async function downloadExcel(url, filename) {
