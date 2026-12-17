@@ -4,7 +4,8 @@ import io
 import os
 import re
 from datetime import date, datetime
-from typing import Optional
+from decimal import Decimal, ROUND_HALF_UP
+from typing import List, Optional
 
 import psycopg2
 from psycopg2.extras import RealDictCursor
@@ -14,6 +15,7 @@ from fastapi.staticfiles import StaticFiles
 from itsdangerous import BadSignature, URLSafeTimedSerializer
 from openpyxl import Workbook, load_workbook
 from openpyxl.styles import Font, PatternFill
+from pypdf import PdfReader
 
 APP_SECRET = os.environ.get("APP_SECRET", "change-this-secret-key-in-production")
 DATABASE_URL = os.environ.get("DATABASE_URL", "")
@@ -68,6 +70,22 @@ GL_TO_DB = {
     "1201016300": "disc_sp_inland_parcel",
 }
 
+PDF_PRODUCT_TO_DB = {
+    "24_SPEEDPOST_DOC": "rev_24_sp_doc",
+    "24_SPEEDPOST_PARCEL": "rev_24_sp_parcel",
+    "24_SPP_PARSPL": "rev_24_spp_parspl",
+    "48_SPEEDPOST_DOC": "rev_48_sp_doc",
+    "BUSINESS_PARCEL": "rev_business_parcel",
+    "FGN_AIR_PARCEL": "rev_fgn_air_parcel",
+    "FGN_SP_DOCUMENT": "rev_fgn_sp_doc",
+    "FGN_SP_DOC": "rev_fgn_sp_doc",
+    "FGN_SP_MERCHANDISE": "rev_fgn_sp_merch",
+    "FGN_SP_MERCH": "rev_fgn_sp_merch",
+    "PARCEL": "rev_parcel",
+    "SP_INLAND_DOC": "rev_sp_inland_doc",
+    "SP_INLAND_PARCEL": "rev_sp_inland_parcel",
+}
+
 MAIL_TYPE_LABELS = {
     "rev_24_sp_doc": "24 SPEEDPOST DOC",
     "rev_24_sp_parcel": "24 SPEEDPOST PARCEL",
@@ -82,7 +100,12 @@ MAIL_TYPE_LABELS = {
     "rev_sp_inland_parcel": "SP INLAND PARCEL",
 }
 
-app = FastAPI(title="BPC Billing, BNPL Dues & Analytics Portal (Multi-Office)")
+app = FastAPI(title="BPC Billing, BNPL Dues & Analytics Portal")
+
+
+@app.get("/health")
+def health_check():
+    return {"status": "ok"}
 
 
 def get_db():
@@ -268,7 +291,6 @@ def init_db():
             CREATE INDEX IF NOT EXISTS idx_audit_office ON audit_logs(office_id);
             """)
 
-            # Seed default office only if offices table is empty (prevents re-creating if Office Code is later edited)
             cur.execute("SELECT COUNT(*) AS cnt FROM offices")
             if cur.fetchone()["cnt"] == 0:
                 cur.execute(
@@ -276,7 +298,6 @@ def init_db():
                     (DEFAULT_OFFICE_ID, DEFAULT_OFFICE_NAME, now_str),
                 )
 
-            # Seed default office users only if no office users exist yet
             cur.execute("SELECT COUNT(*) AS cnt FROM users WHERE role <> 'superadmin'")
             if cur.fetchone()["cnt"] == 0:
                 cur.execute(
@@ -288,7 +309,6 @@ def init_db():
                     ("operator", hash_password("user123"), "operator", "Data Entry Operator", DEFAULT_OFFICE_ID),
                 )
 
-            # Seed Super Admin if not present
             cur.execute("SELECT COUNT(*) AS cnt FROM users WHERE role = 'superadmin'")
             if cur.fetchone()["cnt"] == 0:
                 sa_user = os.environ.get("SUPERADMIN_USER", "superadmin")
@@ -378,6 +398,10 @@ def to_int(val) -> int:
     return int(round(to_float(val)))
 
 
+def round_whole(val: float) -> float:
+    return float(Decimal(str(val)).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
+
+
 def to_clean_str(val) -> str:
     if val is None:
         return ""
@@ -387,8 +411,7 @@ def to_clean_str(val) -> str:
 
 
 def normalize_office_id(raw: str) -> str:
-    cleaned = re.sub(r"[^A-Za-z0-9]+", "_", raw.strip().upper()).strip("_")
-    return cleaned
+    return re.sub(r"[^A-Za-z0-9]+", "_", raw.strip().upper()).strip("_")
 
 
 def parse_excel_date(val) -> Optional[str]:
@@ -403,6 +426,184 @@ def parse_excel_date(val) -> Optional[str]:
         except ValueError:
             continue
     return None
+
+
+def month_year_to_fy(month_name: str, year: int) -> str:
+    if month_name in ("January", "February", "March"):
+        return f"{year - 1}-{str(year)[-2:]}"
+    return f"{year}-{str(year + 1)[-2:]}"
+
+
+def parse_bpc_bill_pdf(pdf_bytes: bytes) -> dict:
+    reader = PdfReader(io.BytesIO(pdf_bytes))
+    if not reader.pages:
+        raise ValueError("Empty PDF file")
+
+    page_texts = [(p.extract_text() or "") for p in reader.pages]
+    p1 = page_texts[0]
+    full_text = "\n".join(page_texts)
+
+    # 1. Header fields
+    cust_m = re.search(r"Customer:\s*(\d+)\s*-\s*([^\n]+)", p1, re.IGNORECASE)
+    if not cust_m:
+        cust_m = re.search(r"Customer:\s*(\d+)\s*-\s*([^\n]+)", full_text, re.IGNORECASE)
+    if not cust_m:
+        raise ValueError("Customer ID / Name not found in PDF")
+    customer_id = cust_m.group(1).strip()
+    customer_name = re.sub(r"\s+", " ", cust_m.group(2)).strip()
+
+    cont_m = re.search(r"Contract\s*Id:\s*([A-Za-z0-9_-]+)", p1, re.IGNORECASE)
+    if not cont_m:
+        raise ValueError("Contract Id not found in PDF")
+    contract_id = cont_m.group(1).strip()
+
+    inv_m = re.search(r"Invoice\s*Number:\s*([A-Za-z0-9_/-]+)", p1, re.IGNORECASE)
+    invoice_number = inv_m.group(1).strip() if inv_m else ""
+
+    mon_m = re.search(r"Month:\s*([A-Za-z]+)\s+(\d{4})", p1, re.IGNORECASE)
+    if not mon_m:
+        raise ValueError("Billing Month & Year not found in PDF")
+    month_name = mon_m.group(1).strip().capitalize()
+    if month_name not in MONTH_ORDER:
+        raise ValueError(f"Unrecognized month '{month_name}' in PDF")
+    bill_year = int(mon_m.group(2))
+    financial_year = month_year_to_fy(month_name, bill_year)
+
+    # 2. Category & Account Type
+    head_txt = p1[:600].upper()
+    if "INDIAPOST PARCEL" in head_txt or "BUSINESS PARCEL" in head_txt:
+        category = "BP"
+    elif "SPEED POST" in head_txt or "SPEEDPOST" in head_txt:
+        category = "SP"
+    else:
+        category = "R"
+    account_type = "BNPL" if "BNPL" in head_txt else "Advance"
+
+    # 3. Page 1 Summary Numbers (Label-based so works for both SP and BP!)
+    disc_m = re.search(r"Total\s+Discount\s+applicable\s+([\d,]+\.\d{2})", p1, re.IGNORECASE)
+    total_discount_pdf = to_float(disc_m.group(1)) if disc_m else 0.0
+
+    net_chg_m = re.search(r"Net\s+.+?\s+charges\s+([\d,]+\.\d{2})", p1, re.IGNORECASE)
+    base_tariff = to_float(net_chg_m.group(1)) if net_chg_m else 0.0
+
+    cgst_m = re.search(r"CGST[^\n]*?Tax\s+applicable\s+([\d,]+\.\d{2})", p1, re.IGNORECASE)
+    sgst_m = re.search(r"SGST[^\n]*?Tax\s+applicable\s+([\d,]+\.\d{2})", p1, re.IGNORECASE)
+    igst_m = re.search(r"IGST[^\n]*?Tax\s+applicable\s+([\d,]+\.\d{2})", p1, re.IGNORECASE)
+    cgst = to_float(cgst_m.group(1)) if cgst_m else 0.0
+    sgst = to_float(sgst_m.group(1)) if sgst_m else 0.0
+    igst = to_float(igst_m.group(1)) if igst_m else 0.0
+
+    payable_m = re.search(r"Net\s+payable\s+amount\s+([\d,]+\.\d{2})", p1, re.IGNORECASE)
+    if not payable_m:
+        raise ValueError("Net payable amount not found on Page 1")
+    net_payable = to_float(payable_m.group(1))
+
+    # Articles from Page 1 (1) + (2)
+    articles_p1 = 0
+    art_m = re.search(r"\(1\)\s*\(2\)\s*\(3\)\s*\(4\)\s*\n\s*(\d+)\s+(\d+)\s+[\d,]+\.\d{2}\s+[\d,]+\.\d{2}", p1)
+    if art_m:
+        articles_p1 = int(art_m.group(1)) + int(art_m.group(2))
+
+    # 4. Product-wise Revenue across detail pages
+    revs = {col: 0.0 for col in MAIL_TYPE_LABELS.keys()}
+    prod_keys_regex = "|".join(sorted(PDF_PRODUCT_TO_DB.keys(), key=len, reverse=True))
+    row_pat = re.compile(
+        rf"\b\d{{2}}/\d{{2}}/\d{{4}}\b[\s\S]{{0,180}}?\b({prod_keys_regex})\b\s+(\d+)\s+([\d,]+\.\d{{2}})\s+([\d,]+\.\d{{2}})"
+    )
+    articles_detail = 0
+    for m in row_pat.finditer(full_text):
+        p_code = m.group(1)
+        r_art = int(m.group(2))
+        r_tariff = to_float(m.group(4))
+        db_col = PDF_PRODUCT_TO_DB[p_code]
+        revs[db_col] = round(revs[db_col] + r_tariff, 2)
+        articles_detail += r_art
+
+    # Fallback Total line from detail table if Page 1 (1)+(2) regex missed
+    if articles_p1 == 0:
+        tot_m = re.search(r"\bTotal\s+(\d+)\s+[\d,]+\.\d{2}\s+[\d,]+\.\d{2}", full_text)
+        articles = int(tot_m.group(1)) if tot_m else articles_detail
+    else:
+        articles = articles_p1
+
+    # Fallback if no product detail rows were matched
+    if sum(revs.values()) == 0 and base_tariff > 0:
+        gross_m = re.search(r"Total\s+.+?\s+business\s+for\s+the\s+month\s+([\d,]+\.\d{2})", p1, re.IGNORECASE)
+        gross_val = to_float(gross_m.group(1)) if gross_m else (base_tariff + total_discount_pdf)
+        if category == "BP":
+            revs["rev_business_parcel"] = round(gross_val, 2)
+        else:
+            revs["rev_sp_inland_doc"] = round(gross_val, 2)
+
+    if base_tariff == 0 and net_payable > 0:
+        base_tariff = round(net_payable - cgst - sgst - igst, 2)
+
+    # 5. Product-wise Discount Calculation (Always rounded to whole number)
+    # Mapping per user rule:
+    # - 24/48 Speed Post Document -> disc_sp_inland_doc (Y Col)
+    # - 24 Speed Post Parcel Special -> disc_sp_inland_parcel (Z Col)
+    # - Business Parcel -> disc_business_parcel (X Col)
+    disc_business_parcel = 0.0
+    disc_sp_inland_doc = 0.0
+    disc_sp_inland_parcel = 0.0
+
+    r_2448_doc = re.search(r"24/48\s*Speed\s*Post\s*Document\s+(\d+(?:\.\d+)?)\s*%", full_text, re.IGNORECASE)
+    if r_2448_doc:
+        pct = to_float(r_2448_doc.group(1)) / 100.0
+        disc_sp_inland_doc += round_whole((revs["rev_24_sp_doc"] + revs["rev_48_sp_doc"]) * pct)
+
+    r_24_spp = re.search(r"24\s*Speed\s*Post\s*Parcel(?:\s*Special)?\s+(\d+(?:\.\d+)?)\s*%", full_text, re.IGNORECASE)
+    if r_24_spp:
+        pct = to_float(r_24_spp.group(1)) / 100.0
+        disc_sp_inland_parcel += round_whole((revs["rev_24_spp_parspl"] + revs["rev_24_sp_parcel"]) * pct)
+
+    r_sp_doc = re.search(r"SP\s*Inland\s*Doc(?:ument)?\s+(\d+(?:\.\d+)?)\s*%", full_text, re.IGNORECASE)
+    if r_sp_doc:
+        pct = to_float(r_sp_doc.group(1)) / 100.0
+        disc_sp_inland_doc += round_whole(revs["rev_sp_inland_doc"] * pct)
+
+    r_sp_pcl = re.search(r"SP\s*Inland\s*Parcel\s+(\d+(?:\.\d+)?)\s*%", full_text, re.IGNORECASE)
+    if r_sp_pcl:
+        pct = to_float(r_sp_pcl.group(1)) / 100.0
+        disc_sp_inland_parcel += round_whole(revs["rev_sp_inland_parcel"] * pct)
+
+    r_bp = re.search(r"Business\s*Parcel\s+(\d+(?:\.\d+)?)\s*%", full_text, re.IGNORECASE)
+    if r_bp:
+        pct = to_float(r_bp.group(1)) / 100.0
+        disc_business_parcel += round_whole(revs["rev_business_parcel"] * pct)
+    elif category == "BP" and total_discount_pdf > 0:
+        disc_business_parcel = round_whole(total_discount_pdf)
+
+    # Reconcile if PDF had Total Discount applicable > 0 but rate table didn't cover it
+    calc_disc_sum = disc_business_parcel + disc_sp_inland_doc + disc_sp_inland_parcel
+    target_disc = round_whole(total_discount_pdf)
+    if calc_disc_sum == 0 and target_disc > 0:
+        if category == "BP":
+            disc_business_parcel = target_disc
+        else:
+            disc_sp_inland_doc = target_disc
+
+    return {
+        "customer_id": customer_id,
+        "customer_name": customer_name,
+        "contract_id": contract_id,
+        "invoice_number": invoice_number,
+        "month_name": month_name,
+        "month_order": MONTH_ORDER[month_name],
+        "financial_year": financial_year,
+        "category": category,
+        "account_type": account_type,
+        "articles": articles,
+        "amount": round(net_payable, 2),
+        "base_tariff": round(base_tariff, 2),
+        "cgst": round(cgst, 2),
+        "sgst": round(sgst, 2),
+        "igst": round(igst, 2),
+        "disc_business_parcel": disc_business_parcel,
+        "disc_sp_inland_doc": disc_sp_inland_doc,
+        "disc_sp_inland_parcel": disc_sp_inland_parcel,
+        **revs,
+    }
 
 
 # ---------------- AUTH ----------------
@@ -426,9 +627,9 @@ def login(username: str = Form(...), password: str = Form(...)):
     if not user or not hmac.compare_digest(user["password_hash"], hash_password(password)):
         raise HTTPException(status_code=401, detail="Invalid username or password")
     if user["is_active"] != 1:
-        raise HTTPException(status_code=403, detail="This user account is deactivated. Contact Super Admin.")
+        raise HTTPException(status_code=403, detail="This user account is deactivated. Contact Administrator.")
     if user["role"] != "superadmin" and (not user["office_name"] or user["office_active"] != 1):
-        raise HTTPException(status_code=403, detail="This office is currently deactivated. Contact Super Admin.")
+        raise HTTPException(status_code=403, detail="This office account is currently deactivated.")
 
     office_name = "Portal Super Admin" if user["role"] == "superadmin" else user["office_name"]
     payload = {
@@ -476,7 +677,7 @@ def admin_list_offices(user: dict = Depends(require_superadmin)):
                 SELECT o.office_id, o.office_name, o.is_active, o.created_at,
                        (SELECT COUNT(*) FROM users u WHERE u.office_id = o.office_id AND u.role <> 'superadmin') AS user_count,
                        (SELECT COUNT(*) FROM customers c WHERE c.office_id = o.office_id) AS customer_count,
-                       (SELECT COUNT(*) FROM upload_batches b WHERE b.office_id = o.office_id AND b.status = 'ACTIVE') AS active_batches
+                       (SELECT COUNT(*) FROM monthly_records r WHERE r.office_id = o.office_id AND r.is_deleted = 0) AS active_records
                 FROM offices o
                 ORDER BY o.created_at ASC, o.office_name ASC
             """)
@@ -632,7 +833,7 @@ def admin_create_user(
 
             cur.execute("SELECT id FROM users WHERE username = %s", (uname,))
             if cur.fetchone():
-                raise HTTPException(status_code=409, detail=f"Username '{uname}' already exists. Choose a unique username (e.g., prefix with office code).")
+                raise HTTPException(status_code=409, detail=f"Username '{uname}' already exists.")
 
             cur.execute(
                 """INSERT INTO users (username, password_hash, role, full_name, office_id, is_active)
@@ -710,23 +911,7 @@ def admin_delete_user(user_id: int, user: dict = Depends(require_superadmin)):
     return {"message": f"User '{target['username']}' deleted successfully."}
 
 
-# ---------------- UPLOAD, ENTRIES & SUPERVISOR DELETE (OFFICE ISOLATED) ----------------
-
-@app.get("/api/batches")
-def list_batches(user: dict = Depends(require_office_user)):
-    office_id = user["office_id"]
-    conn = get_db()
-    try:
-        with conn.cursor() as cur:
-            cur.execute(
-                "SELECT * FROM upload_batches WHERE office_id = %s ORDER BY financial_year DESC, month_order DESC, id DESC",
-                (office_id,),
-            )
-            rows = cur.fetchall()
-        return [dict(r) for r in rows]
-    finally:
-        conn.close()
-
+# ---------------- UPLOAD (EXCEL + BULK PDF), ENTRIES & SUPERVISOR DELETE ----------------
 
 @app.post("/api/upload")
 async def upload_excel(
@@ -773,14 +958,16 @@ async def upload_excel(
     try:
         with conn.cursor() as cur:
             cur.execute(
-                "SELECT id, filename FROM upload_batches WHERE office_id = %s AND financial_year = %s AND month_name = %s AND status = 'ACTIVE'",
+                """SELECT id, filename FROM upload_batches
+                   WHERE office_id = %s AND financial_year = %s AND month_name = %s
+                     AND status = 'ACTIVE' AND filename NOT LIKE 'PDF_%%'""",
                 (office_id, financial_year, month_name),
             )
             existing = cur.fetchone()
             if existing:
                 raise HTTPException(
                     status_code=409,
-                    detail=f"{month_name} ({financial_year}) is already uploaded (Batch #{existing['id']} - {existing['filename']}). Supervisor must delete it before re-uploading."
+                    detail=f"{month_name} ({financial_year}) Excel is already uploaded ({existing['filename']}). Supervisor must delete the month before re-uploading."
                 )
 
             cur.execute(
@@ -821,8 +1008,7 @@ async def upload_excel(
                     "SELECT contract_id FROM customers WHERE office_id = %s AND contract_id = %s",
                     (office_id, contract_id),
                 )
-                exists_c = cur.fetchone()
-                if not exists_c:
+                if not cur.fetchone():
                     new_customers += 1
                     cur.execute(
                         """INSERT INTO customers
@@ -887,47 +1073,242 @@ async def upload_excel(
     }
 
 
-@app.post("/api/batches/{batch_id}/delete")
-def delete_batch(
-    batch_id: int,
+@app.post("/api/upload-pdfs")
+async def upload_pdf_bills(
+    files: List[UploadFile] = File(...),
+    user: dict = Depends(require_office_user),
+):
+    office_id = user["office_id"]
+    if not files:
+        raise HTTPException(status_code=400, detail="Please select at least one PDF file")
+    if len(files) > 25:
+        raise HTTPException(status_code=400, detail="Please upload maximum 25 PDF files at a time")
+
+    now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    results = []
+    saved_count = 0
+    skipped_count = 0
+    failed_count = 0
+    total_saved_amount = 0.0
+
+    conn = get_db()
+    try:
+        batch_cache = {}
+        with conn.cursor() as cur:
+            for f in files:
+                fname = f.filename or "bill.pdf"
+                if not fname.lower().endswith(".pdf"):
+                    failed_count += 1
+                    results.append({"filename": fname, "status": "FAILED", "message": "Not a .pdf file"})
+                    continue
+
+                content = await f.read()
+                try:
+                    parsed = parse_bpc_bill_pdf(content)
+                except Exception as e:
+                    failed_count += 1
+                    results.append({"filename": fname, "status": "FAILED", "message": str(e)})
+                    continue
+                finally:
+                    # Immediately discard raw PDF bytes from memory (zero disk/cloud storage used)
+                    del content
+
+                fy = parsed["financial_year"]
+                m_name = parsed["month_name"]
+                m_order = parsed["month_order"]
+
+                # Duplicate check: same office + FY + month + contract_id + invoice_number
+                cur.execute(
+                    """SELECT id FROM monthly_records
+                       WHERE office_id = %s AND financial_year = %s AND month_name = %s
+                         AND contract_id = %s AND COALESCE(invoice_number, '') = %s AND is_deleted = 0""",
+                    (office_id, fy, m_name, parsed["contract_id"], parsed["invoice_number"]),
+                )
+                if cur.fetchone():
+                    skipped_count += 1
+                    results.append({
+                        "filename": fname,
+                        "status": "SKIPPED",
+                        "customer": parsed["customer_name"],
+                        "invoice": parsed["invoice_number"],
+                        "month": f"{m_name} ({fy})",
+                        "amount": parsed["amount"],
+                        "message": "Duplicate — already in database",
+                    })
+                    continue
+
+                # Find or create an active batch for this month
+                b_key = (fy, m_name)
+                if b_key not in batch_cache:
+                    cur.execute(
+                        """SELECT id FROM upload_batches
+                           WHERE office_id = %s AND financial_year = %s AND month_name = %s
+                             AND status = 'ACTIVE' AND filename LIKE 'PDF_%%'
+                           ORDER BY id DESC LIMIT 1""",
+                        (office_id, fy, m_name),
+                    )
+                    b_row = cur.fetchone()
+                    if b_row:
+                        batch_cache[b_key] = b_row["id"]
+                    else:
+                        cur.execute(
+                            """INSERT INTO upload_batches
+                               (office_id, financial_year, month_name, month_order, filename, uploaded_by, uploaded_at, status)
+                               VALUES (%s, %s, %s, %s, %s, %s, %s, 'ACTIVE')
+                               RETURNING id""",
+                            (office_id, fy, m_name, m_order, f"PDF_BILLS_{m_name}_{fy}", user["username"], now_str),
+                        )
+                        batch_cache[b_key] = cur.fetchone()["id"]
+                batch_id = batch_cache[b_key]
+
+                # Upsert customer
+                cur.execute(
+                    "SELECT contract_id FROM customers WHERE office_id = %s AND contract_id = %s",
+                    (office_id, parsed["contract_id"]),
+                )
+                if not cur.fetchone():
+                    cur.execute(
+                        """INSERT INTO customers
+                           (office_id, contract_id, customer_id, customer_name, category, account_type, first_seen_fy, first_seen_month, created_at)
+                           VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)""",
+                        (
+                            office_id, parsed["contract_id"], parsed["customer_id"], parsed["customer_name"],
+                            parsed["category"], parsed["account_type"], fy, m_name, now_str,
+                        ),
+                    )
+                else:
+                    cur.execute(
+                        """UPDATE customers
+                           SET customer_name = %s, category = %s, account_type = %s, customer_id = %s
+                           WHERE office_id = %s AND contract_id = %s""",
+                        (
+                            parsed["customer_name"], parsed["category"], parsed["account_type"],
+                            parsed["customer_id"], office_id, parsed["contract_id"],
+                        ),
+                    )
+
+                # Insert monthly record
+                cur.execute(
+                    """INSERT INTO monthly_records (
+                        office_id, batch_id, financial_year, month_name, month_order,
+                        customer_name, category, customer_id, contract_id, account_type, invoice_number,
+                        articles, amount, base_tariff, cgst, sgst, igst,
+                        disc_business_parcel, disc_sp_inland_doc, disc_sp_inland_parcel,
+                        rev_24_sp_doc, rev_24_sp_parcel, rev_24_spp_parspl, rev_48_sp_doc,
+                        rev_business_parcel, rev_fgn_air_parcel, rev_fgn_sp_doc, rev_fgn_sp_merch,
+                        rev_parcel, rev_sp_inland_doc, rev_sp_inland_parcel
+                    ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)""",
+                    (
+                        office_id, batch_id, fy, m_name, m_order,
+                        parsed["customer_name"], parsed["category"], parsed["customer_id"],
+                        parsed["contract_id"], parsed["account_type"], parsed["invoice_number"],
+                        parsed["articles"], parsed["amount"], parsed["base_tariff"],
+                        parsed["cgst"], parsed["sgst"], parsed["igst"],
+                        parsed["disc_business_parcel"], parsed["disc_sp_inland_doc"], parsed["disc_sp_inland_parcel"],
+                        parsed["rev_24_sp_doc"], parsed["rev_24_sp_parcel"], parsed["rev_24_spp_parspl"],
+                        parsed["rev_48_sp_doc"], parsed["rev_business_parcel"], parsed["rev_fgn_air_parcel"],
+                        parsed["rev_fgn_sp_doc"], parsed["rev_fgn_sp_merch"], parsed["rev_parcel"],
+                        parsed["rev_sp_inland_doc"], parsed["rev_sp_inland_parcel"],
+                    ),
+                )
+
+                cur.execute(
+                    """UPDATE upload_batches
+                       SET row_count = row_count + 1,
+                           total_articles = total_articles + %s,
+                           total_amount = ROUND((total_amount + %s)::NUMERIC, 2)::DOUBLE PRECISION
+                       WHERE id = %s AND office_id = %s""",
+                    (parsed["articles"], parsed["amount"], batch_id, office_id),
+                )
+
+                saved_count += 1
+                total_saved_amount += parsed["amount"]
+                total_disc = round_whole(
+                    parsed["disc_business_parcel"] + parsed["disc_sp_inland_doc"] + parsed["disc_sp_inland_parcel"]
+                )
+                results.append({
+                    "filename": fname,
+                    "status": "SAVED",
+                    "customer": parsed["customer_name"],
+                    "invoice": parsed["invoice_number"],
+                    "month": f"{m_name} ({fy})",
+                    "articles": parsed["articles"],
+                    "discount": total_disc,
+                    "amount": parsed["amount"],
+                    "message": "Saved to database",
+                })
+
+        if saved_count > 0:
+            log_audit(
+                conn,
+                "PDF_BULK_UPLOAD",
+                user,
+                f"Uploaded {saved_count} PDF bills (Skipped: {skipped_count}, Failed: {failed_count}) | Total Rs. {round(total_saved_amount, 2)}",
+                office_id=office_id,
+            )
+        conn.commit()
+    finally:
+        conn.close()
+
+    return {
+        "saved": saved_count,
+        "skipped": skipped_count,
+        "failed": failed_count,
+        "total_amount": round(total_saved_amount, 2),
+        "results": results,
+    }
+
+
+@app.post("/api/months/delete")
+def delete_whole_month(
+    financial_year: str = Form(...),
+    month_name: str = Form(...),
     reason: str = Form(...),
     supervisor_password: str = Form(...),
     user: dict = Depends(require_supervisor),
 ):
     office_id = user["office_id"]
+    if month_name not in MONTH_ORDER:
+        raise HTTPException(status_code=400, detail="Invalid month selected")
     if not reason.strip():
         raise HTTPException(status_code=400, detail="Deletion reason is required")
+
     conn = get_db()
     try:
         verify_supervisor_password(conn, user["username"], office_id, supervisor_password)
         with conn.cursor() as cur:
-            cur.execute("SELECT * FROM upload_batches WHERE id = %s AND office_id = %s", (batch_id, office_id))
-            batch = cur.fetchone()
-            if not batch:
-                raise HTTPException(status_code=404, detail="Batch not found for your office")
-            if batch["status"] == "DELETED":
-                raise HTTPException(status_code=400, detail="Batch is already deleted")
+            cur.execute(
+                "SELECT COUNT(*) AS cnt FROM monthly_records WHERE office_id = %s AND financial_year = %s AND month_name = %s AND is_deleted = 0",
+                (office_id, financial_year, month_name),
+            )
+            cnt = cur.fetchone()["cnt"]
+            if cnt == 0:
+                raise HTTPException(status_code=404, detail=f"No active entries found for {month_name} ({financial_year})")
 
             now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
             cur.execute(
-                "UPDATE monthly_records SET is_deleted = 1, deleted_by = %s, deleted_at = %s, delete_reason = %s WHERE batch_id = %s AND office_id = %s AND is_deleted = 0",
-                (user["username"], now_str, f"Batch deleted: {reason.strip()}", batch_id, office_id),
+                """UPDATE monthly_records
+                   SET is_deleted = 1, deleted_by = %s, deleted_at = %s, delete_reason = %s
+                   WHERE office_id = %s AND financial_year = %s AND month_name = %s AND is_deleted = 0""",
+                (user["username"], now_str, f"Month deleted: {reason.strip()}", office_id, financial_year, month_name),
             )
             cur.execute(
-                "UPDATE upload_batches SET status = 'DELETED', deleted_by = %s, deleted_at = %s, delete_reason = %s WHERE id = %s AND office_id = %s",
-                (user["username"], now_str, reason.strip(), batch_id, office_id),
+                """UPDATE upload_batches
+                   SET status = 'DELETED', deleted_by = %s, deleted_at = %s, delete_reason = %s
+                   WHERE office_id = %s AND financial_year = %s AND month_name = %s AND status = 'ACTIVE'""",
+                (user["username"], now_str, reason.strip(), office_id, financial_year, month_name),
             )
         log_audit(
             conn,
-            "BATCH_DELETE",
+            "MONTH_DELETE",
             user,
-            f"Deleted Batch #{batch_id} ({batch['month_name']} {batch['financial_year']} - {batch['filename']}). Reason: {reason.strip()}",
+            f"Deleted all {cnt} entries for {month_name} ({financial_year}). Reason: {reason.strip()}",
             office_id=office_id,
         )
         conn.commit()
     finally:
         conn.close()
-    return {"message": f"Batch #{batch_id} deleted. You can now re-upload {batch['month_name']} ({batch['financial_year']})."}
+    return {"message": f"Deleted all {cnt} entries for {month_name} ({financial_year}). You can now re-upload."}
 
 
 @app.get("/api/records")
@@ -1703,22 +2084,7 @@ def export_custom_report(
     )
 
 
-# ---------------- AUDIT LOGS & DASHBOARD (OFFICE ISOLATED) ----------------
-
-@app.get("/api/audit-logs")
-def get_audit_logs(user: dict = Depends(require_supervisor)):
-    conn = get_db()
-    try:
-        with conn.cursor() as cur:
-            cur.execute(
-                "SELECT * FROM audit_logs WHERE office_id = %s ORDER BY id DESC LIMIT 200",
-                (user["office_id"],),
-            )
-            rows = cur.fetchall()
-        return [dict(r) for r in rows]
-    finally:
-        conn.close()
-
+# ---------------- DASHBOARD (OFFICE ISOLATED) ----------------
 
 @app.get("/api/dashboard")
 def get_dashboard(financial_year: str, user: dict = Depends(require_office_user)):
@@ -1778,4 +2144,3 @@ def serve_home():
 
 if os.path.isdir("static"):
     app.mount("/static", StaticFiles(directory="static"), name="static")
-
