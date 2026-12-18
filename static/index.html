@@ -568,7 +568,7 @@
         <div class="grid grid-cols-1 md:grid-cols-3 gap-3">
           <div>
             <label class="block text-xs font-semibold text-slate-600 mb-1">Group By (Rows)</label>
-            <select id="custGroup" onchange="toggleCustomColPicker()" class="w-full border border-slate-300 rounded-lg px-2.5 py-2 text-sm font-medium">
+            <select id="custGroup" onchange="onCustGroupChange()" class="w-full border border-slate-300 rounded-lg px-2.5 py-2 text-sm font-medium">
               <option value="customer" selected>Customer (Merged)</option>
               <option value="contract">Contract ID</option>
               <option value="month">Month</option>
@@ -608,6 +608,10 @@
             </div>
           </div>
           <div id="customColsBox" class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 lg:grid-cols-6 gap-1.5 text-xs"></div>
+        </div>
+
+        <div id="mailTypeNote" class="hidden bg-slate-50 rounded-xl border border-slate-200 p-3.5 text-xs text-slate-600">
+          Mail Type Summary displays <b>Mail Type</b>, <b>Articles</b>, and <b>Base Revenue (Rs.)</b> for the selected month(s).
         </div>
       </div>
 
@@ -740,9 +744,10 @@ const CUSTOM_COL_DEFS = [
   { key: "total_discount", label: "Total Discount", num: true, def: false },
 ];
 
-function toggleCustomColPicker() {
-  const g = document.getElementById("custGroup").value;
-  document.getElementById("customColPickerWrap").classList.toggle("hidden", g === "mail_type");
+function onCustGroupChange() {
+  const isMail = document.getElementById("custGroup").value === "mail_type";
+  document.getElementById("customColPickerWrap").classList.toggle("hidden", isMail);
+  document.getElementById("mailTypeNote").classList.toggle("hidden", !isMail);
 }
 
 function initCustomControls() {
@@ -758,7 +763,8 @@ function initCustomControls() {
       <span class="truncate" title="${c.label}">${c.label}</span>
     </label>
   `).join("");
-  toggleCustomColPicker();
+
+  onCustGroupChange();
 }
 
 function toggleAllCustomMonths(checked) {
@@ -1443,7 +1449,7 @@ async function loadCustomReport() {
   const data = await (await api("/api/reports/custom?" + customQueryStr())).json();
   lastCustomData = data;
   customSortCol = null;
-  toggleCustomColPicker();
+  onCustGroupChange();
   renderCustomTable();
 }
 
