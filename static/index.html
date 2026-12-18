@@ -611,7 +611,7 @@
         </div>
 
         <div id="mailTypeNote" class="hidden bg-slate-50 rounded-xl border border-slate-200 p-3.5 text-xs text-slate-600">
-          Mail Type Summary displays <b>Mail Type</b>, <b>Articles</b>, and <b>Base Revenue (Rs.)</b> for the selected month(s).
+          Mail Type Summary displays <b>Mail Type</b>, <b>Bills / Entries</b>, and <b>Base Revenue (Rs.)</b> for the selected month(s).
         </div>
       </div>
 
@@ -711,6 +711,8 @@ const fmt = (n) => Number(n || 0).toLocaleString("en-IN", { minimumFractionDigit
 const fmtInt = (n) => Number(n || 0).toLocaleString("en-IN");
 
 const FY_MONTHS = ["April","May","June","July","August","September","October","November","December","January","February","March"];
+const MONTH_HIDDEN_COLS = new Set(["customer_name", "category", "customer_id", "contract_id", "account_type", "invoice_number"]);
+
 const CUSTOM_COL_DEFS = [
   { key: "month_name", label: "Month", num: false, def: true },
   { key: "customer_name", label: "Customer Name", num: false, def: true },
@@ -745,9 +747,22 @@ const CUSTOM_COL_DEFS = [
 ];
 
 function onCustGroupChange() {
-  const isMail = document.getElementById("custGroup").value === "mail_type";
+  const grp = document.getElementById("custGroup").value;
+  const isMail = grp === "mail_type";
+  const isMonth = grp === "month";
+
   document.getElementById("customColPickerWrap").classList.toggle("hidden", isMail);
   document.getElementById("mailTypeNote").classList.toggle("hidden", !isMail);
+
+  document.querySelectorAll(".pc-wrap").forEach(el => {
+    const key = el.dataset.colkey;
+    el.classList.toggle("hidden", isMonth && MONTH_HIDDEN_COLS.has(key));
+  });
+
+  if (isMonth) {
+    const invChk = document.querySelector('.pc-chk[value="invoice_count"]');
+    if (invChk) invChk.checked = true;
+  }
 }
 
 function initCustomControls() {
@@ -758,7 +773,7 @@ function initCustomControls() {
   `).join("");
 
   document.getElementById("customColsBox").innerHTML = CUSTOM_COL_DEFS.map(c => `
-    <label class="inline-flex items-center gap-1.5 bg-white border border-slate-200 px-2 py-1 rounded-lg cursor-pointer hover:border-red-400 truncate">
+    <label data-colkey="${c.key}" class="pc-wrap inline-flex items-center gap-1.5 bg-white border border-slate-200 px-2 py-1 rounded-lg cursor-pointer hover:border-red-400 truncate">
       <input type="checkbox" class="pc-chk rounded text-red-700" value="${c.key}" ${c.def ? "checked" : ""} onchange="renderCustomTable()" />
       <span class="truncate" title="${c.label}">${c.label}</span>
     </label>
@@ -1427,7 +1442,10 @@ function getSelectedMonths() {
 }
 
 function getSelectedColumns() {
-  return Array.from(document.querySelectorAll(".pc-chk:checked")).map(c => c.value);
+  const grp = document.getElementById("custGroup").value;
+  return Array.from(document.querySelectorAll(".pc-chk:checked"))
+    .map(c => c.value)
+    .filter(k => !(grp === "month" && MONTH_HIDDEN_COLS.has(k)));
 }
 
 function customQueryStr() {
@@ -1458,7 +1476,7 @@ function sortCustomBy(colKey) {
   if (customSortCol === colKey) customSortAsc = !customSortAsc;
   else { customSortCol = colKey; customSortAsc = false; }
 
-  const isNum = colKey === "revenue" || CUSTOM_COL_DEFS.find(c => c.key === colKey)?.num;
+  const isNum = colKey === "revenue" || colKey === "bill_count" || CUSTOM_COL_DEFS.find(c => c.key === colKey)?.num;
   lastCustomData.rows.sort((a, b) => {
     const va = a[colKey] ?? (isNum ? 0 : "");
     const vb = b[colKey] ?? (isNum ? 0 : "");
@@ -1475,33 +1493,33 @@ function renderCustomTable() {
   document.getElementById("customRowCount").textContent = `Showing ${rows.length} row(s)`;
 
   if (lastCustomData.group_by === "mail_type") {
-    const totArt = rows.reduce((s, r) => s + Number(r.articles || 0), 0);
     const totRev = rows.reduce((s, r) => s + Number(r.revenue || 0), 0);
     tbl.innerHTML = `
       <thead class="bg-slate-100 text-slate-600 uppercase text-[11px] tracking-wider sticky top-0">
         <tr>
           <th class="p-3 cursor-pointer hover:bg-slate-200" onclick="sortCustomBy('group_label')">Mail Type</th>
-          <th class="p-3 text-right cursor-pointer hover:bg-slate-200" onclick="sortCustomBy('articles')">Articles</th>
+          <th class="p-3 text-right cursor-pointer hover:bg-slate-200" onclick="sortCustomBy('bill_count')">Bills / Entries</th>
           <th class="p-3 text-right cursor-pointer hover:bg-slate-200" onclick="sortCustomBy('revenue')">Base Revenue (Rs.)</th>
         </tr>
       </thead>
       <tbody class="divide-y divide-slate-100">
-        ${rows.map(r => `<tr class="hover:bg-slate-50"><td class="p-3 font-medium text-slate-900">${r.group_label}</td><td class="p-3 text-right">${fmtInt(r.articles)}</td><td class="p-3 text-right font-semibold">₹ ${fmt(r.revenue)}</td></tr>`).join("")}
+        ${rows.map(r => `<tr class="hover:bg-slate-50"><td class="p-3 font-medium text-slate-900">${r.group_label}</td><td class="p-3 text-right">${fmtInt(r.bill_count)}</td><td class="p-3 text-right font-semibold">₹ ${fmt(r.revenue)}</td></tr>`).join("") || `<tr><td colspan="3" class="p-6 text-center text-slate-400">No matching records found.</td></tr>`}
       </tbody>
       <tfoot class="bg-slate-100 font-bold text-slate-900 border-t-2 border-slate-300 sticky bottom-0">
-        <tr><td class="p-3">GRAND TOTAL</td><td class="p-3 text-right">${fmtInt(totArt)}</td><td class="p-3 text-right">₹ ${fmt(totRev)}</td></tr>
+        ${rows.length ? `<tr><td class="p-3">GRAND TOTAL</td><td class="p-3"></td><td class="p-3 text-right">₹ ${fmt(totRev)}</td></tr>` : ""}
       </tfoot>`;
     return;
   }
 
+  const isMonth = lastCustomData.group_by === "month";
   const selectedKeys = getSelectedColumns();
-  const cols = CUSTOM_COL_DEFS.filter(c => selectedKeys.includes(c.key));
+  const cols = CUSTOM_COL_DEFS.filter(c => selectedKeys.includes(c.key) && !(isMonth && MONTH_HIDDEN_COLS.has(c.key)));
   if (cols.length === 0) {
     tbl.innerHTML = `<tbody><tr><td class="p-6 text-center text-slate-400">Select at least one column above.</td></tr></tbody>`;
     return;
   }
 
-  const showGroupCol = (lastCustomData.group_by === "month" && !selectedKeys.includes("month_name"));
+  const showGroupCol = (isMonth && !selectedKeys.includes("month_name"));
   const headHtml = (showGroupCol ? `<th class="p-3 cursor-pointer hover:bg-slate-200" onclick="sortCustomBy('group_label')">Group</th>` : "")
     + cols.map(c => {
       const arrow = customSortCol === c.key ? (customSortAsc ? " ▲" : " ▼") : "";
@@ -1518,7 +1536,7 @@ function renderCustomTable() {
           return `<td class="p-3 text-right ${cls}">${txt}</td>`;
         }
         const txt = r[c.key] ? String(r[c.key]) : "-";
-        const cls = c.key === "customer_name" ? "font-medium text-slate-900" : "";
+        const cls = (c.key === "customer_name" || (isMonth && c.key === "month_name")) ? "font-medium text-slate-900" : "";
         return `<td class="p-3 ${cls}">${txt}</td>`;
       }).join("");
     return `<tr class="hover:bg-slate-50">${tds}</tr>`;
