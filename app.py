@@ -2318,10 +2318,12 @@ def compute_custom_report(
             if mail_type and mail_type != "ALL" and col != mail_type:
                 continue
             select_parts.append(
-                f"SELECT '{label}' AS group_label, '{col}' AS group_key, "
+                f"SELECT month_order, MAX(month_name) AS month_name, "
+                f"'{label}' AS group_label, '{col}' AS group_key, "
                 f"COUNT(CASE WHEN {col} > 0 THEN 1 END) AS bill_count, "
                 f"COALESCE(ROUND(SUM({col})::NUMERIC, 2), 0)::DOUBLE PRECISION AS revenue "
-                f"FROM monthly_records WHERE {where_sql}"
+                f"FROM monthly_records WHERE {where_sql} "
+                f"GROUP BY month_order"
             )
         sql = " UNION ALL ".join(select_parts)
         with conn.cursor() as cur:
@@ -2329,7 +2331,7 @@ def compute_custom_report(
             rows = [dict(r) for r in cur.fetchall()]
         if only_billed:
             rows = [r for r in rows if abs(r["revenue"] or 0) > 0.01]
-        rows.sort(key=lambda x: x["revenue"] or 0, reverse=True)
+        rows.sort(key=lambda x: (x.get("month_order") or 0, -(x.get("revenue") or 0)))
         return rows
 
     group_map = {
@@ -2462,14 +2464,14 @@ def export_custom_report(
     total_font = Font(bold=True)
 
     if group_by == "mail_type":
-        ws.append(["Mail Type", "Bills / Entries", "Base Revenue (Rs.)"])
-        for c_i in range(1, 4):
+        ws.append(["Month", "Mail Type", "Bills / Entries", "Base Revenue (Rs.)"])
+        for c_i in range(1, 5):
             ws.cell(row=1, column=c_i).fill = header_fill
             ws.cell(row=1, column=c_i).font = header_font
         for r in rows:
-            ws.append([r["group_label"], r.get("bill_count", 0), r["revenue"]])
-        ws.append(["GRAND TOTAL", "", round(sum(r["revenue"] or 0 for r in rows), 2)])
-        for c_i in range(1, 4):
+            ws.append([r.get("month_name", ""), r["group_label"], r.get("bill_count", 0), r["revenue"]])
+        ws.append(["GRAND TOTAL", "", "", round(sum(r["revenue"] or 0 for r in rows), 2)])
+        for c_i in range(1, 5):
             ws.cell(row=ws.max_row, column=c_i).font = total_font
     else:
         month_hidden = {"customer_name", "category", "customer_id", "contract_id", "account_type", "invoice_number"}
