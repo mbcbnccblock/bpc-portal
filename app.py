@@ -2319,13 +2319,16 @@ def compute_custom_report(
                 continue
             select_parts.append(
                 f"SELECT '{label}' AS group_label, '{col}' AS group_key, "
-                f"SUM(CASE WHEN {col} > 0 THEN articles ELSE 0 END) AS articles, "
-                f"ROUND(SUM({col})::NUMERIC, 2)::DOUBLE PRECISION AS revenue FROM monthly_records WHERE {where_sql}"
+                f"COUNT(CASE WHEN {col} > 0 THEN 1 END) AS bill_count, "
+                f"COALESCE(ROUND(SUM({col})::NUMERIC, 2), 0)::DOUBLE PRECISION AS revenue "
+                f"FROM monthly_records WHERE {where_sql}"
             )
         sql = " UNION ALL ".join(select_parts)
         with conn.cursor() as cur:
             cur.execute(sql, params * len(select_parts))
             rows = [dict(r) for r in cur.fetchall()]
+        if only_billed:
+            rows = [r for r in rows if abs(r["revenue"] or 0) > 0.01]
         rows.sort(key=lambda x: x["revenue"] or 0, reverse=True)
         return rows
 
@@ -2351,33 +2354,47 @@ def compute_custom_report(
     }
     g_by, g_key, g_label, order_by = group_map.get(group_by, group_map["customer"])
 
-    mail_sums = ", ".join([f"ROUND(SUM({c})::NUMERIC, 2)::DOUBLE PRECISION AS {c}" for c in MAIL_TYPE_LABELS.keys()])
+    if group_by == "month":
+        identity_cols = """
+            '' AS customer_name,
+            '' AS category,
+            '' AS customer_id,
+            '' AS contract_id,
+            '' AS account_type,
+            '' AS invoice_number,
+        """
+    else:
+        identity_cols = """
+            MAX(customer_name) AS customer_name,
+            COALESCE(STRING_AGG(DISTINCT NULLIF(TRIM(category), ''), ', '), '') AS category,
+            COALESCE(STRING_AGG(DISTINCT NULLIF(TRIM(customer_id), ''), ', '), '') AS customer_id,
+            COALESCE(STRING_AGG(DISTINCT NULLIF(TRIM(contract_id), ''), ', '), '') AS contract_id,
+            COALESCE(STRING_AGG(DISTINCT NULLIF(TRIM(account_type), ''), ', '), '') AS account_type,
+            COALESCE(STRING_AGG(DISTINCT NULLIF(TRIM(invoice_number), ''), ', '), '') AS invoice_number,
+        """
+
+    mail_sums = ", ".join([f"COALESCE(ROUND(SUM({c})::NUMERIC, 2), 0)::DOUBLE PRECISION AS {c}" for c in MAIL_TYPE_LABELS.keys()])
     sql = f"""
     SELECT
         {g_key} AS group_key,
         {g_label} AS group_label,
         MAX(month_name) AS month_name,
-        MAX(customer_name) AS customer_name,
-        COALESCE(STRING_AGG(DISTINCT NULLIF(TRIM(category), ''), ', '), '') AS category,
-        COALESCE(STRING_AGG(DISTINCT NULLIF(TRIM(customer_id), ''), ', '), '') AS customer_id,
-        COALESCE(STRING_AGG(DISTINCT NULLIF(TRIM(contract_id), ''), ', '), '') AS contract_id,
-        COALESCE(STRING_AGG(DISTINCT NULLIF(TRIM(account_type), ''), ', '), '') AS account_type,
-        COALESCE(STRING_AGG(DISTINCT NULLIF(TRIM(invoice_number), ''), ', '), '') AS invoice_number,
+        {identity_cols}
         COUNT(CASE
             WHEN UPPER(TRIM(COALESCE(invoice_number, ''))) NOT IN ('', '-', '0', 'NA', 'N/A', 'NIL', 'NONE')
             THEN 1
         END) AS invoice_count,
-        SUM(articles) AS articles,
-        ROUND(SUM(amount)::NUMERIC, 2)::DOUBLE PRECISION AS total_amount,
-        ROUND(SUM(base_tariff)::NUMERIC, 2)::DOUBLE PRECISION AS base_tariff,
-        ROUND(SUM(cgst)::NUMERIC, 2)::DOUBLE PRECISION AS cgst,
-        ROUND(SUM(sgst)::NUMERIC, 2)::DOUBLE PRECISION AS sgst,
-        ROUND(SUM(igst)::NUMERIC, 2)::DOUBLE PRECISION AS igst,
-        ROUND(SUM(cgst + sgst + igst)::NUMERIC, 2)::DOUBLE PRECISION AS total_gst,
-        ROUND(SUM(disc_business_parcel)::NUMERIC, 2)::DOUBLE PRECISION AS disc_business_parcel,
-        ROUND(SUM(disc_sp_inland_doc)::NUMERIC, 2)::DOUBLE PRECISION AS disc_sp_inland_doc,
-        ROUND(SUM(disc_sp_inland_parcel)::NUMERIC, 2)::DOUBLE PRECISION AS disc_sp_inland_parcel,
-        ROUND(SUM(disc_business_parcel + disc_sp_inland_doc + disc_sp_inland_parcel)::NUMERIC, 2)::DOUBLE PRECISION AS total_discount,
+        COALESCE(SUM(articles), 0) AS articles,
+        COALESCE(ROUND(SUM(amount)::NUMERIC, 2), 0)::DOUBLE PRECISION AS total_amount,
+        COALESCE(ROUND(SUM(base_tariff)::NUMERIC, 2), 0)::DOUBLE PRECISION AS base_tariff,
+        COALESCE(ROUND(SUM(cgst)::NUMERIC, 2), 0)::DOUBLE PRECISION AS cgst,
+        COALESCE(ROUND(SUM(sgst)::NUMERIC, 2), 0)::DOUBLE PRECISION AS sgst,
+        COALESCE(ROUND(SUM(igst)::NUMERIC, 2), 0)::DOUBLE PRECISION AS igst,
+        COALESCE(ROUND(SUM(cgst + sgst + igst)::NUMERIC, 2), 0)::DOUBLE PRECISION AS total_gst,
+        COALESCE(ROUND(SUM(disc_business_parcel)::NUMERIC, 2), 0)::DOUBLE PRECISION AS disc_business_parcel,
+        COALESCE(ROUND(SUM(disc_sp_inland_doc)::NUMERIC, 2), 0)::DOUBLE PRECISION AS disc_sp_inland_doc,
+        COALESCE(ROUND(SUM(disc_sp_inland_parcel)::NUMERIC, 2), 0)::DOUBLE PRECISION AS disc_sp_inland_parcel,
+        COALESCE(ROUND(SUM(disc_business_parcel + disc_sp_inland_doc + disc_sp_inland_parcel)::NUMERIC, 2), 0)::DOUBLE PRECISION AS total_discount,
         {mail_sums}
     FROM monthly_records
     WHERE {where_sql}
@@ -2445,19 +2462,20 @@ def export_custom_report(
     total_font = Font(bold=True)
 
     if group_by == "mail_type":
-        ws.append(["Mail Type", "Articles", "Base Revenue (Rs.)"])
+        ws.append(["Mail Type", "Bills / Entries", "Base Revenue (Rs.)"])
         for c_i in range(1, 4):
             ws.cell(row=1, column=c_i).fill = header_fill
             ws.cell(row=1, column=c_i).font = header_font
         for r in rows:
-            ws.append([r["group_label"], r.get("articles", 0), r["revenue"]])
-        ws.append(["GRAND TOTAL", sum(r.get("articles") or 0 for r in rows), round(sum(r["revenue"] or 0 for r in rows), 2)])
+            ws.append([r["group_label"], r.get("bill_count", 0), r["revenue"]])
+        ws.append(["GRAND TOTAL", "", round(sum(r["revenue"] or 0 for r in rows), 2)])
         for c_i in range(1, 4):
             ws.cell(row=ws.max_row, column=c_i).font = total_font
     else:
-        all_keys = [k for k, _ in CUSTOM_COLUMNS]
+        month_hidden = {"customer_name", "category", "customer_id", "contract_id", "account_type", "invoice_number"}
+        all_keys = [k for k, _ in CUSTOM_COLUMNS if not (group_by == "month" and k in month_hidden)]
         if columns:
-            req_cols = [c.strip() for c in columns.split(",") if c.strip() in CUSTOM_COL_LABELS]
+            req_cols = [c.strip() for c in columns.split(",") if c.strip() in CUSTOM_COL_LABELS and not (group_by == "month" and c.strip() in month_hidden)]
             selected_keys = req_cols if req_cols else all_keys
         else:
             selected_keys = all_keys
