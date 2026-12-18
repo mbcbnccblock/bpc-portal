@@ -2283,7 +2283,7 @@ def compute_custom_report(
     account_type: Optional[str] = None,
     customer_query: Optional[str] = None,
     mail_type: Optional[str] = None,
-    group_by: str = "detailed",
+    group_by: str = "customer",
     only_billed: bool = False,
 ):
     where = ["office_id = %s", "is_deleted = 0", "financial_year = %s"]
@@ -2329,58 +2329,34 @@ def compute_custom_report(
         rows.sort(key=lambda x: x["revenue"] or 0, reverse=True)
         return rows
 
-    if group_by == "detailed":
-        mail_cols = ", ".join(MAIL_TYPE_LABELS.keys())
-        sql = f"""
-        SELECT
-            id::TEXT AS group_key,
-            customer_name AS group_label,
-            month_name,
-            customer_name,
-            COALESCE(category, '') AS category,
-            customer_id,
-            contract_id,
-            COALESCE(account_type, '') AS account_type,
-            COALESCE(invoice_number, '') AS invoice_number,
-            CASE
-                WHEN UPPER(TRIM(COALESCE(invoice_number, ''))) NOT IN ('', '-', '0', 'NA', 'N/A', 'NIL', 'NONE')
-                THEN 1 ELSE 0
-            END AS invoice_count,
-            articles,
-            ROUND(amount::NUMERIC, 2)::DOUBLE PRECISION AS total_amount,
-            ROUND(base_tariff::NUMERIC, 2)::DOUBLE PRECISION AS base_tariff,
-            ROUND(cgst::NUMERIC, 2)::DOUBLE PRECISION AS cgst,
-            ROUND(sgst::NUMERIC, 2)::DOUBLE PRECISION AS sgst,
-            ROUND(igst::NUMERIC, 2)::DOUBLE PRECISION AS igst,
-            ROUND((cgst + sgst + igst)::NUMERIC, 2)::DOUBLE PRECISION AS total_gst,
-            ROUND(disc_business_parcel::NUMERIC, 2)::DOUBLE PRECISION AS disc_business_parcel,
-            ROUND(disc_sp_inland_doc::NUMERIC, 2)::DOUBLE PRECISION AS disc_sp_inland_doc,
-            ROUND(disc_sp_inland_parcel::NUMERIC, 2)::DOUBLE PRECISION AS disc_sp_inland_parcel,
-            ROUND((disc_business_parcel + disc_sp_inland_doc + disc_sp_inland_parcel)::NUMERIC, 2)::DOUBLE PRECISION AS total_discount,
-            {mail_cols}
-        FROM monthly_records
-        WHERE {where_sql}
-        ORDER BY month_order ASC, customer_name ASC, id ASC
-        """
-        with conn.cursor() as cur:
-            cur.execute(sql, params)
-            return [dict(r) for r in cur.fetchall()]
-
     group_map = {
-        "customer": ("customer_id", "MAX(customer_name)"),
-        "contract": ("contract_id", "MAX(customer_name) || ' (' || contract_id || ')'"),
-        "month": ("month_order", "MAX(month_name)"),
-        "category": ("category", "COALESCE(category, 'N/A')"),
-        "account_type": ("account_type", "COALESCE(account_type, 'N/A')"),
+        "customer": (
+            "customer_id, month_order",
+            "customer_id || '_' || month_order::TEXT",
+            "MAX(customer_name) || ' — ' || MAX(month_name)",
+            "month_order ASC, total_amount DESC",
+        ),
+        "contract": (
+            "contract_id, month_order",
+            "contract_id || '_' || month_order::TEXT",
+            "MAX(customer_name) || ' (' || contract_id || ') — ' || MAX(month_name)",
+            "month_order ASC, total_amount DESC",
+        ),
+        "month": (
+            "month_order",
+            "month_order::TEXT",
+            "MAX(month_name)",
+            "month_order ASC",
+        ),
     }
-    g_col, g_label = group_map.get(group_by, group_map["customer"])
+    g_by, g_key, g_label, order_by = group_map.get(group_by, group_map["customer"])
 
     mail_sums = ", ".join([f"ROUND(SUM({c})::NUMERIC, 2)::DOUBLE PRECISION AS {c}" for c in MAIL_TYPE_LABELS.keys()])
     sql = f"""
     SELECT
-        {g_col} AS group_key,
+        {g_key} AS group_key,
         {g_label} AS group_label,
-        COALESCE(STRING_AGG(DISTINCT month_name, ', '), '') AS month_name,
+        MAX(month_name) AS month_name,
         MAX(customer_name) AS customer_name,
         COALESCE(STRING_AGG(DISTINCT NULLIF(TRIM(category), ''), ', '), '') AS category,
         COALESCE(STRING_AGG(DISTINCT NULLIF(TRIM(customer_id), ''), ', '), '') AS customer_id,
@@ -2405,8 +2381,8 @@ def compute_custom_report(
         {mail_sums}
     FROM monthly_records
     WHERE {where_sql}
-    GROUP BY {g_col}
-    ORDER BY {"month_order ASC" if group_by == "month" else "total_amount DESC"}
+    GROUP BY {g_by}
+    ORDER BY {order_by}
     """
     with conn.cursor() as cur:
         cur.execute(sql, params)
@@ -2421,7 +2397,7 @@ def get_custom_report(
     account_type: Optional[str] = None,
     customer_query: Optional[str] = None,
     mail_type: Optional[str] = None,
-    group_by: str = "detailed",
+    group_by: str = "customer",
     only_billed: bool = False,
     user: dict = Depends(require_office_user),
 ):
@@ -2447,7 +2423,7 @@ def export_custom_report(
     account_type: Optional[str] = None,
     customer_query: Optional[str] = None,
     mail_type: Optional[str] = None,
-    group_by: str = "detailed",
+    group_by: str = "customer",
     only_billed: bool = False,
     columns: Optional[str] = None,
     user: dict = Depends(require_office_user),
@@ -2486,7 +2462,7 @@ def export_custom_report(
         else:
             selected_keys = all_keys
 
-        include_group_label = group_by in ("month", "category", "account_type", "contract") and "customer_name" not in selected_keys
+        include_group_label = (group_by == "month" and "month_name" not in selected_keys)
         headers = (["Group"] if include_group_label else []) + [CUSTOM_COL_LABELS[k] for k in selected_keys]
         ws.append(headers)
         for c_i in range(1, len(headers) + 1):
