@@ -317,6 +317,7 @@ def init_db():
                 customer_id TEXT NOT NULL,
                 contract_id TEXT NOT NULL,
                 customer_name TEXT NOT NULL,
+                record_id INTEGER,
                 invoice_number TEXT,
                 payment_date TEXT NOT NULL,
                 amount DOUBLE PRECISION NOT NULL,
@@ -332,7 +333,12 @@ def init_db():
             );
 
             ALTER TABLE bnpl_payments ADD COLUMN IF NOT EXISTS office_id TEXT NOT NULL DEFAULT 'MBC_CC_BLOCK';
+            ALTER TABLE bnpl_payments ADD COLUMN IF NOT EXISTS record_id INTEGER;
             CREATE INDEX IF NOT EXISTS idx_payments_office_fy ON bnpl_payments(office_id, financial_year);
+            CREATE INDEX IF NOT EXISTS idx_payments_record_id ON bnpl_payments(office_id, record_id);
+
+            -- Allow multiple part-payments against the same bill up to billed amount
+            DROP INDEX IF EXISTS idx_unique_bnpl_record_payment;
 
             CREATE TABLE IF NOT EXISTS audit_logs (
                 id SERIAL PRIMARY KEY,
@@ -489,6 +495,13 @@ def month_year_to_fy(month_name: str, year: int) -> str:
     if month_name in ("January", "February", "March"):
         return f"{year - 1}-{str(year)[-2:]}"
     return f"{year}-{str(year + 1)[-2:]}"
+
+
+def current_fy_str() -> str:
+    today = date.today()
+    if today.month in (1, 2, 3):
+        return f"{today.year - 1}-{str(today.year)[-2:]}"
+    return f"{today.year}-{str(today.year + 1)[-2:]}"
 
 
 def _clean_cell(c) -> str:
@@ -689,7 +702,6 @@ def parse_bpc_bill_pdf(pdf_bytes: bytes) -> dict:
         for row in tbl:
             clean_cells = [_clean_cell(c) for c in row]
 
-            # Check Discount Rate row FIRST (must come before PDF_PRODUCT_TO_DB check!)
             non_empty = [c for c in clean_cells if c]
             if len(non_empty) >= 2 and re.fullmatch(r"\d+(?:\.\d+)?\s*%", non_empty[-1]):
                 pct_val = to_float(non_empty[-1].replace("%", "")) / 100.0
@@ -1618,6 +1630,30 @@ def delete_whole_month(
             if cnt == 0:
                 raise HTTPException(status_code=404, detail=f"No active entries found for {month_name} ({financial_year})")
 
+            cur.execute(
+                """SELECT COUNT(*) AS pcnt
+                   FROM bnpl_payments p
+                   JOIN monthly_records m ON (
+                       p.record_id = m.id
+                       OR (
+                           p.record_id IS NULL
+                           AND COALESCE(TRIM(p.invoice_number), '') <> ''
+                           AND UPPER(TRIM(p.invoice_number)) = UPPER(TRIM(COALESCE(m.invoice_number, '')))
+                           AND p.contract_id = m.contract_id
+                           AND p.financial_year = m.financial_year
+                       )
+                   )
+                   WHERE m.office_id = %s AND m.financial_year = %s AND m.month_name = %s
+                     AND m.is_deleted = 0 AND p.office_id = %s AND p.is_deleted = 0""",
+                (office_id, financial_year, month_name, office_id),
+            )
+            pcnt = cur.fetchone()["pcnt"]
+            if pcnt > 0:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"Cannot delete {month_name} ({financial_year}) because {pcnt} payment(s) are already recorded against bills of this month. Delete those payment entries first.",
+                )
+
             now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
             cur.execute(
                 """UPDATE monthly_records
@@ -1712,6 +1748,28 @@ def delete_record(
             if not rec:
                 raise HTTPException(status_code=404, detail="Billing entry not found for your office")
 
+            cur.execute(
+                """SELECT id FROM bnpl_payments
+                   WHERE office_id = %s AND is_deleted = 0
+                     AND (
+                         record_id = %s
+                         OR (
+                             record_id IS NULL
+                             AND COALESCE(TRIM(invoice_number), '') <> ''
+                             AND UPPER(TRIM(invoice_number)) = UPPER(TRIM(COALESCE(%s, '')))
+                             AND contract_id = %s
+                             AND financial_year = %s
+                         )
+                     )
+                   LIMIT 1""",
+                (office_id, record_id, rec["invoice_number"], rec["contract_id"], rec["financial_year"]),
+            )
+            if cur.fetchone():
+                raise HTTPException(
+                    status_code=400,
+                    detail="Cannot delete this bill because a BNPL payment is already recorded against it. Delete the payment entry first.",
+                )
+
             now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
             cur.execute(
                 "UPDATE monthly_records SET is_deleted = 1, deleted_by = %s, deleted_at = %s, delete_reason = %s WHERE id = %s AND office_id = %s",
@@ -1739,7 +1797,7 @@ def delete_record(
     return {"message": f"Billing Entry ({rec['customer_name']}) deleted successfully."}
 
 
-# ---------------- CUSTOMERS & BNPL PAYMENTS (OFFICE ISOLATED) ----------------
+# ---------------- CUSTOMERS & BNPL PAYMENTS (SUPPORTS PART PAYMENTS UP TO BILL BALANCE) ----------------
 
 @app.get("/api/customers")
 def list_customers(account_type: Optional[str] = None, user: dict = Depends(require_office_user)):
@@ -1760,6 +1818,65 @@ def list_customers(account_type: Optional[str] = None, user: dict = Depends(requ
         conn.close()
 
 
+def fetch_unpaid_bnpl_bills(conn, office_id: str, financial_year: str, contract_id: Optional[str] = None):
+    where = [
+        "m.office_id = %s",
+        "m.is_deleted = 0",
+        "m.financial_year = %s",
+        "m.account_type = 'BNPL'",
+    ]
+    params = [office_id, financial_year]
+    if contract_id:
+        where.append("m.contract_id = %s")
+        params.append(contract_id)
+
+    sql = f"""
+    SELECT m.id, m.financial_year, m.month_name, m.month_order,
+           m.customer_id, m.customer_name, m.contract_id, m.category,
+           COALESCE(TRIM(m.invoice_number), '') AS invoice_number,
+           m.articles,
+           ROUND(m.amount::NUMERIC, 2)::DOUBLE PRECISION AS billed_amount,
+           ROUND(COALESCE(pay.paid_amount, 0)::NUMERIC, 2)::DOUBLE PRECISION AS paid_amount,
+           ROUND((m.amount - COALESCE(pay.paid_amount, 0))::NUMERIC, 2)::DOUBLE PRECISION AS due_amount
+    FROM monthly_records m
+    LEFT JOIN LATERAL (
+        SELECT COALESCE(SUM(p.amount), 0) AS paid_amount
+        FROM bnpl_payments p
+        WHERE p.office_id = m.office_id
+          AND p.is_deleted = 0
+          AND (
+              p.record_id = m.id
+              OR (
+                  p.record_id IS NULL
+                  AND COALESCE(TRIM(p.invoice_number), '') <> ''
+                  AND UPPER(TRIM(p.invoice_number)) = UPPER(TRIM(COALESCE(m.invoice_number, '')))
+                  AND p.contract_id = m.contract_id
+                  AND p.financial_year = m.financial_year
+              )
+          )
+    ) pay ON TRUE
+    WHERE {' AND '.join(where)}
+      AND (m.amount - COALESCE(pay.paid_amount, 0)) > 0.01
+    ORDER BY m.customer_name ASC, m.month_order ASC, m.id ASC
+    """
+    with conn.cursor() as cur:
+        cur.execute(sql, params)
+        return [dict(r) for r in cur.fetchall()]
+
+
+@app.get("/api/bnpl/unpaid-bills")
+def get_unpaid_bnpl_bills(
+    financial_year: str,
+    contract_id: Optional[str] = None,
+    user: dict = Depends(require_office_user),
+):
+    conn = get_db()
+    try:
+        return fetch_unpaid_bnpl_bills(conn, user["office_id"], financial_year, contract_id)
+    finally:
+        conn.close()
+
+
 @app.get("/api/payments")
 def list_payments(
     financial_year: Optional[str] = None,
@@ -1769,15 +1886,20 @@ def list_payments(
     office_id = user["office_id"]
     conn = get_db()
     try:
-        sql = "SELECT * FROM bnpl_payments WHERE office_id = %s AND is_deleted = 0"
+        sql = """
+        SELECT p.*, m.month_name AS bill_month, m.amount AS billed_amount
+        FROM bnpl_payments p
+        LEFT JOIN monthly_records m ON p.record_id = m.id AND m.office_id = p.office_id
+        WHERE p.office_id = %s AND p.is_deleted = 0
+        """
         params = [office_id]
         if financial_year:
-            sql += " AND financial_year = %s"
+            sql += " AND p.financial_year = %s"
             params.append(financial_year)
         if contract_id:
-            sql += " AND contract_id = %s"
+            sql += " AND p.contract_id = %s"
             params.append(contract_id)
-        sql += " ORDER BY payment_date DESC, id DESC"
+        sql += " ORDER BY p.payment_date DESC, p.id DESC"
         with conn.cursor() as cur:
             cur.execute(sql, params)
             rows = cur.fetchall()
@@ -1787,11 +1909,17 @@ def list_payments(
 
 
 @app.get("/api/payments/template")
-def download_payments_template(user: dict = Depends(require_office_user)):
+def download_payments_template(
+    financial_year: Optional[str] = None,
+    user: dict = Depends(require_office_user),
+):
     office_id = user["office_id"]
     office_name = user.get("office_name", office_id)
+    fy = financial_year or current_fy_str()
+
     conn = get_db()
     try:
+        unpaid_bills = fetch_unpaid_bnpl_bills(conn, office_id, fy)
         with conn.cursor() as cur:
             cur.execute(
                 "SELECT contract_id, customer_id, customer_name, category FROM customers WHERE office_id = %s AND account_type = 'BNPL' ORDER BY customer_name ASC",
@@ -1808,11 +1936,11 @@ def download_payments_template(user: dict = Depends(require_office_user)):
     headers = [
         ("Contract ID *", True),
         ("Customer Name (Optional)", False),
+        ("Invoice No *", True),
         ("Payment Date (YYYY-MM-DD) *", True),
         ("Amount *", True),
         ("Payment Mode *", True),
         ("Reference No (Optional)", False),
-        ("Invoice No (Optional)", False),
         ("Remarks (Optional)", False),
     ]
     ws.append([h[0] for h in headers])
@@ -1824,7 +1952,7 @@ def download_payments_template(user: dict = Depends(require_office_user)):
         cell.fill = req_fill if is_req else opt_fill
         cell.font = header_font
 
-    widths = [22, 32, 28, 16, 20, 24, 22, 28]
+    widths = [22, 30, 24, 28, 16, 20, 24, 28]
     for i, w in enumerate(widths, start=1):
         ws.column_dimensions[get_column_letter(i)].width = w
 
@@ -1834,35 +1962,52 @@ def download_payments_template(user: dict = Depends(require_office_user)):
         allow_blank=False,
     )
     ws.add_data_validation(dv)
-    dv.add("E2:E500")
+    dv.add("F2:F500")
 
-    ws2 = wb.create_sheet("Active BNPL Customers")
-    ws2.append(["Contract ID", "Customer ID", "Customer Name", "Category"])
-    for col_idx in range(1, 5):
+    ws2 = wb.create_sheet("Pending BNPL Bills")
+    ws2.append(["Contract ID", "Invoice No", "Customer Name", "Customer ID", "Month", "Billed Amount", "Already Paid", "Pending Balance", "Category"])
+    slate_fill = PatternFill(start_color="1E293B", end_color="1E293B", fill_type="solid")
+    for col_idx in range(1, 10):
         cell = ws2.cell(row=1, column=col_idx)
-        cell.fill = PatternFill(start_color="1E293B", end_color="1E293B", fill_type="solid")
+        cell.fill = slate_fill
         cell.font = header_font
-    for c in bnpl_custs:
-        ws2.append([c["contract_id"], c["customer_id"], c["customer_name"], c["category"] or ""])
-    for i, w in enumerate([22, 18, 36, 14], start=1):
+    for b in unpaid_bills:
+        ws2.append([
+            b["contract_id"], b["invoice_number"], b["customer_name"],
+            b["customer_id"], b["month_name"], b["billed_amount"],
+            b["paid_amount"], b["due_amount"], b["category"] or "",
+        ])
+    for i, w in enumerate([22, 24, 34, 18, 14, 16, 15, 16, 12], start=1):
         ws2.column_dimensions[get_column_letter(i)].width = w
 
-    ws3 = wb.create_sheet("Instructions")
+    ws3 = wb.create_sheet("Active BNPL Customers")
+    ws3.append(["Contract ID", "Customer ID", "Customer Name", "Category"])
+    for col_idx in range(1, 5):
+        cell = ws3.cell(row=1, column=col_idx)
+        cell.fill = slate_fill
+        cell.font = header_font
+    for c in bnpl_custs:
+        ws3.append([c["contract_id"], c["customer_id"], c["customer_name"], c["category"] or ""])
+    for i, w in enumerate([22, 18, 36, 14], start=1):
+        ws3.column_dimensions[get_column_letter(i)].width = w
+
+    ws4 = wb.create_sheet("Instructions")
     instructions = [
-        [f"BNPL Payments Bulk Upload Instructions — {office_name}"],
-        ["RED headers marked with * are MANDATORY: Contract ID *, Payment Date *, Amount *, Payment Mode *."],
+        [f"BNPL Payments Bulk Upload Instructions — {office_name} (FY {fy})"],
+        ["RED headers marked with * are MANDATORY: Contract ID *, Invoice No *, Payment Date *, Amount *, Payment Mode *."],
         ["SLATE headers marked (Optional) can be left blank."],
-        ["1. Fill payment entries in 'BNPL Payments' sheet starting from Row 2."],
-        ["2. Contract ID * must match an active customer (copy from 'Active BNPL Customers' sheet)."],
-        ["3. Payment Date * formats supported: YYYY-MM-DD (e.g., 2026-12-16), DD-MM-YYYY, or DD/MM/YYYY."],
-        ["4. Payment Mode * dropdown options: NEFT/RTGS, Cheque, DD, Online/UPI, Cash, Adjustment."],
-        ["5. Do not rename or delete Row 1 headers in 'BNPL Payments'."],
+        ["1. Copy Contract ID * and Invoice No * directly from the 'Pending BNPL Bills' sheet into 'BNPL Payments' (Row 2 onwards)."],
+        ["2. Part-payments are allowed up to the Pending Balance of that invoice. Once fully paid, any further payment is blocked."],
+        ["3. Payment amount exceeding the Pending Balance of an invoice will be rejected."],
+        ["4. Payment Date * formats supported: YYYY-MM-DD (e.g., 2026-12-16), DD-MM-YYYY, or DD/MM/YYYY."],
+        ["5. Payment Mode * dropdown options: NEFT/RTGS, Cheque, DD, Online/UPI, Cash, Adjustment."],
+        ["6. Do not rename or delete Row 1 headers in 'BNPL Payments'."],
     ]
     for row in instructions:
-        ws3.append(row)
-    ws3.cell(row=1, column=1).font = Font(bold=True, size=12)
-    ws3.cell(row=2, column=1).font = Font(bold=True, color="B91C1C")
-    ws3.column_dimensions["A"].width = 95
+        ws4.append(row)
+    ws4.cell(row=1, column=1).font = Font(bold=True, size=12)
+    ws4.cell(row=2, column=1).font = Font(bold=True, color="B91C1C")
+    ws4.column_dimensions["A"].width = 105
 
     buf = io.BytesIO()
     wb.save(buf)
@@ -1871,7 +2016,7 @@ def download_payments_template(user: dict = Depends(require_office_user)):
     return StreamingResponse(
         buf,
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        headers={"Content-Disposition": f"attachment; filename=BNPL_Payments_Template_{safe_oid}.xlsx"},
+        headers={"Content-Disposition": f"attachment; filename=BNPL_Payments_Template_{safe_oid}_{fy}.xlsx"},
     )
 
 
@@ -1898,6 +2043,8 @@ async def upload_payments_excel(
         h = to_clean_str(ws.cell(row=1, column=c_idx).value).lower()
         if "contract" in h:
             col_map["contract_id"] = c_idx
+        elif "invoice" in h:
+            col_map["invoice_number"] = c_idx
         elif "date" in h:
             col_map["payment_date"] = c_idx
         elif "amount" in h:
@@ -1906,18 +2053,16 @@ async def upload_payments_excel(
             col_map["payment_mode"] = c_idx
         elif "ref" in h or "utr" in h or "cheque" in h:
             col_map["reference_no"] = c_idx
-        elif "invoice" in h:
-            col_map["invoice_number"] = c_idx
         elif "remark" in h:
             col_map["remarks"] = c_idx
 
     defaults = {
         "contract_id": 1,
-        "payment_date": 3,
-        "amount": 4,
-        "payment_mode": 5,
-        "reference_no": 6,
-        "invoice_number": 7,
+        "invoice_number": 3,
+        "payment_date": 4,
+        "amount": 5,
+        "payment_mode": 6,
+        "reference_no": 7,
         "remarks": 8,
     }
     for k, idx in defaults.items():
@@ -1929,20 +2074,52 @@ async def upload_payments_excel(
             cur.execute("SELECT contract_id, customer_id, customer_name FROM customers WHERE office_id = %s", (office_id,))
             cust_map = {row["contract_id"]: row for row in cur.fetchall()}
 
+            cur.execute(
+                """SELECT id, contract_id, customer_id, customer_name, month_name,
+                          COALESCE(TRIM(invoice_number), '') AS invoice_number,
+                          account_type, amount
+                   FROM monthly_records
+                   WHERE office_id = %s AND financial_year = %s AND is_deleted = 0 FOR UPDATE""",
+                (office_id, financial_year),
+            )
+            bill_map = {}
+            for b in cur.fetchall():
+                inv_norm = b["invoice_number"].strip().upper()
+                if inv_norm:
+                    bill_map.setdefault((b["contract_id"], inv_norm), []).append(b)
+
+            cur.execute(
+                """SELECT record_id, contract_id, COALESCE(TRIM(invoice_number), '') AS invoice_number, amount
+                   FROM bnpl_payments
+                   WHERE office_id = %s AND financial_year = %s AND is_deleted = 0""",
+                (office_id, financial_year),
+            )
+            db_paid_by_record = {}
+            db_paid_by_legacy_inv = {}
+            for p in cur.fetchall():
+                if p["record_id"] is not None:
+                    db_paid_by_record[p["record_id"]] = db_paid_by_record.get(p["record_id"], 0.0) + float(p["amount"] or 0)
+                else:
+                    inv_norm = p["invoice_number"].strip().upper()
+                    if inv_norm:
+                        k = (p["contract_id"], inv_norm)
+                        db_paid_by_legacy_inv[k] = db_paid_by_legacy_inv.get(k, 0.0) + float(p["amount"] or 0)
+
         errors = []
         valid_rows = []
+        excel_paid_by_record = {}
         now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
         for r in range(2, ws.max_row + 1):
             contract_id = to_clean_str(ws.cell(row=r, column=col_map["contract_id"]).value)
+            inv_no = to_clean_str(ws.cell(row=r, column=col_map["invoice_number"]).value)
             raw_date = ws.cell(row=r, column=col_map["payment_date"]).value
             raw_amount = ws.cell(row=r, column=col_map["amount"]).value
             raw_mode = to_clean_str(ws.cell(row=r, column=col_map["payment_mode"]).value)
             ref_no = to_clean_str(ws.cell(row=r, column=col_map["reference_no"]).value)
-            inv_no = to_clean_str(ws.cell(row=r, column=col_map["invoice_number"]).value)
             remarks = to_clean_str(ws.cell(row=r, column=col_map["remarks"]).value)
 
-            if not contract_id and (raw_date is None or raw_date == "") and to_float(raw_amount) == 0:
+            if not contract_id and not inv_no and (raw_date is None or raw_date == "") and to_float(raw_amount) == 0:
                 continue
 
             row_errs = []
@@ -1959,11 +2136,39 @@ async def upload_payments_excel(
             if amount <= 0:
                 row_errs.append("Amount must be greater than 0")
 
+            matched_bill = None
+            inv_norm = inv_no.strip().upper()
+            if not inv_norm:
+                row_errs.append("Invoice No is mandatory")
+            elif contract_id:
+                candidates = bill_map.get((contract_id, inv_norm), [])
+                if not candidates:
+                    row_errs.append(f"Invoice '{inv_no}' not found for Contract '{contract_id}' in FY {financial_year}")
+                else:
+                    bnpl_candidates = [b for b in candidates if (b["account_type"] or "") == "BNPL"]
+                    if not bnpl_candidates:
+                        row_errs.append(f"Invoice '{inv_no}' is not a BNPL bill")
+                    else:
+                        def bill_remaining(b):
+                            paid_db = db_paid_by_record.get(b["id"], 0.0) + db_paid_by_legacy_inv.get((contract_id, inv_norm), 0.0)
+                            paid_ex = excel_paid_by_record.get(b["id"], 0.0)
+                            return round(float(b["amount"]) - (paid_db + paid_ex), 2)
+
+                        unpaid_cands = [b for b in bnpl_candidates if bill_remaining(b) > 0.01]
+                        if not unpaid_cands:
+                            row_errs.append(f"Invoice '{inv_no}' is already fully paid (duplicate payment not allowed)")
+                        else:
+                            matched_bill = unpaid_cands[0]
+                            rem = bill_remaining(matched_bill)
+                            if amount > 0 and amount > rem + 0.01:
+                                row_errs.append(f"Amount Rs. {amount} exceeds remaining balance Rs. {rem} for Invoice '{inv_no}' (Billed: Rs. {round(matched_bill['amount'], 2)})")
+
             mode = VALID_PAYMENT_MODES.get(raw_mode.lower(), raw_mode or "NEFT/RTGS")
 
             if row_errs:
                 errors.append(f"Row {r}: " + "; ".join(row_errs))
             else:
+                excel_paid_by_record[matched_bill["id"]] = excel_paid_by_record.get(matched_bill["id"], 0.0) + amount
                 cust = cust_map[contract_id]
                 valid_rows.append((
                     office_id,
@@ -1971,7 +2176,8 @@ async def upload_payments_excel(
                     cust["customer_id"],
                     contract_id,
                     cust["customer_name"],
-                    inv_no,
+                    matched_bill["id"],
+                    matched_bill["invoice_number"],
                     parsed_date,
                     amount,
                     mode,
@@ -1990,13 +2196,13 @@ async def upload_payments_excel(
         if not valid_rows:
             raise HTTPException(status_code=400, detail="No valid payment rows found in the uploaded Excel file.")
 
-        total_amount = round(sum(row[7] for row in valid_rows), 2)
+        total_amount = round(sum(row[8] for row in valid_rows), 2)
         with conn.cursor() as cur:
             cur.executemany(
                 """INSERT INTO bnpl_payments
-                   (office_id, financial_year, customer_id, contract_id, customer_name, invoice_number,
+                   (office_id, financial_year, customer_id, contract_id, customer_name, record_id, invoice_number,
                     payment_date, amount, payment_mode, reference_no, remarks, entered_by, created_at)
-                   VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)""",
+                   VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)""",
                 valid_rows,
             )
 
@@ -2022,17 +2228,19 @@ async def upload_payments_excel(
 def add_payment(
     financial_year: str = Form(...),
     contract_id: str = Form(...),
+    record_id: int = Form(...),
     payment_date: str = Form(...),
     amount: float = Form(...),
     payment_mode: str = Form(...),
     reference_no: str = Form(""),
-    invoice_number: str = Form(""),
     remarks: str = Form(""),
     user: dict = Depends(require_office_user),
 ):
     office_id = user["office_id"]
+    amount = round(amount, 2)
     if amount <= 0:
         raise HTTPException(status_code=400, detail="Payment amount must be greater than 0")
+
     conn = get_db()
     try:
         with conn.cursor() as cur:
@@ -2044,29 +2252,78 @@ def add_payment(
             if not cust:
                 raise HTTPException(status_code=404, detail="Contract ID not found for your office")
 
+            cur.execute(
+                """SELECT * FROM monthly_records
+                   WHERE id = %s AND office_id = %s AND contract_id = %s
+                     AND financial_year = %s AND is_deleted = 0
+                   FOR UPDATE""",
+                (record_id, office_id, contract_id, financial_year),
+            )
+            rec = cur.fetchone()
+            if not rec:
+                raise HTTPException(status_code=404, detail="Selected bill/invoice was not found for this contract & FY")
+            if (rec["account_type"] or "") != "BNPL":
+                raise HTTPException(status_code=400, detail="Selected bill is not a BNPL bill")
+
+            inv_no = (rec["invoice_number"] or "").strip()
+
+            cur.execute(
+                """SELECT COALESCE(SUM(amount), 0) AS already_paid
+                   FROM bnpl_payments
+                   WHERE office_id = %s AND is_deleted = 0
+                     AND (
+                         record_id = %s
+                         OR (
+                             record_id IS NULL
+                             AND COALESCE(TRIM(invoice_number), '') <> ''
+                             AND UPPER(TRIM(invoice_number)) = UPPER(TRIM(%s))
+                             AND contract_id = %s
+                             AND financial_year = %s
+                         )
+                     )""",
+                (office_id, record_id, inv_no, contract_id, financial_year),
+            )
+            already_paid = round(float(cur.fetchone()["already_paid"] or 0), 2)
+            billed_amt = round(float(rec["amount"] or 0), 2)
+            remaining = round(billed_amt - already_paid, 2)
+
+            if remaining <= 0.01:
+                raise HTTPException(
+                    status_code=409,
+                    detail=f"Invoice '{inv_no or rec['month_name']}' is already fully paid (Billed: Rs. {billed_amt}, Paid: Rs. {already_paid}). Further payment is not allowed.",
+                )
+
+            if amount > remaining + 0.01:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"Payment amount (Rs. {amount}) exceeds remaining balance (Rs. {remaining}) for Invoice '{inv_no or rec['month_name']}' (Billed: Rs. {billed_amt}, Already Paid: Rs. {already_paid}).",
+                )
+
             now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
             cur.execute(
                 """INSERT INTO bnpl_payments
-                   (office_id, financial_year, customer_id, contract_id, customer_name, invoice_number,
+                   (office_id, financial_year, customer_id, contract_id, customer_name, record_id, invoice_number,
                     payment_date, amount, payment_mode, reference_no, remarks, entered_by, created_at)
-                   VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)""",
+                   VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)""",
                 (
                     office_id, financial_year, cust["customer_id"], contract_id, cust["customer_name"],
-                    invoice_number.strip(), payment_date, round(amount, 2), payment_mode,
+                    record_id, inv_no, payment_date, amount, payment_mode,
                     reference_no.strip(), remarks.strip(), user["username"], now_str,
                 ),
             )
+        new_rem = round(remaining - amount, 2)
+        status_txt = "FULL PAID" if new_rem <= 0.01 else f"PARTIAL (Remaining Due: Rs. {new_rem})"
         log_audit(
             conn,
             "BNPL_PAYMENT",
             user,
-            f"Payment Rs. {round(amount, 2)} for {cust['customer_name']} ({contract_id}) | FY {financial_year} | Mode: {payment_mode} | Ref: {reference_no}",
+            f"Payment Rs. {amount} for {cust['customer_name']} ({contract_id}) | Inv: {inv_no or record_id} ({rec['month_name']}) | {status_txt} | FY {financial_year} | Mode: {payment_mode} | Ref: {reference_no}",
             office_id=office_id,
         )
         conn.commit()
     finally:
         conn.close()
-    return {"message": "Payment recorded successfully"}
+    return {"message": f"Payment Rs. {amount} saved for Invoice {inv_no or rec['month_name']} ({status_txt})."}
 
 
 @app.post("/api/payments/{payment_id}/delete")
@@ -2081,19 +2338,206 @@ def delete_payment(
         verify_supervisor_password(conn, user["username"], office_id, supervisor_password)
         with conn.cursor() as cur:
             cur.execute(
-                "SELECT id FROM bnpl_payments WHERE id = %s AND office_id = %s AND is_deleted = 0",
+                "SELECT * FROM bnpl_payments WHERE id = %s AND office_id = %s AND is_deleted = 0",
                 (payment_id, office_id),
             )
-            if not cur.fetchone():
+            pay = cur.fetchone()
+            if not pay:
                 raise HTTPException(status_code=404, detail="Payment record not found for your office")
             cur.execute(
                 "DELETE FROM bnpl_payments WHERE id = %s AND office_id = %s",
                 (payment_id, office_id),
             )
+        log_audit(
+            conn,
+            "BNPL_PAYMENT_DELETE",
+            user,
+            f"Deleted payment #{payment_id} ({pay['customer_name']} | {pay['contract_id']} | Inv: {pay['invoice_number'] or 'N/A'} | Rs. {pay['amount']})",
+            office_id=office_id,
+        )
         conn.commit()
     finally:
         conn.close()
-    return {"message": "Payment entry deleted"}
+    return {"message": "Payment entry deleted. Bill balance has been restored."}
+
+
+# ---------------- BNPL INVOICE-WISE PAYMENT REPORT ----------------
+
+def compute_bnpl_invoice_report(
+    conn,
+    office_id: str,
+    financial_year: str,
+    month_name: Optional[str] = None,
+    status: str = "ALL",
+    search: Optional[str] = None,
+):
+    where = [
+        "m.office_id = %s",
+        "m.is_deleted = 0",
+        "m.financial_year = %s",
+        "m.account_type = 'BNPL'",
+    ]
+    params = [office_id, financial_year]
+
+    if month_name and month_name != "ALL":
+        where.append("m.month_name = %s")
+        params.append(month_name)
+    if search and search.strip():
+        where.append(
+            "(m.customer_name ILIKE %s OR m.customer_id ILIKE %s OR m.contract_id ILIKE %s OR COALESCE(m.invoice_number, '') ILIKE %s)"
+        )
+        q = f"%{search.strip()}%"
+        params.extend([q, q, q, q])
+
+    sql = f"""
+    SELECT
+        m.id AS record_id,
+        m.month_name,
+        m.month_order,
+        m.customer_name,
+        m.customer_id,
+        m.contract_id,
+        m.category,
+        COALESCE(TRIM(m.invoice_number), '') AS invoice_number,
+        m.articles,
+        ROUND(m.amount::NUMERIC, 2)::DOUBLE PRECISION AS billed_amount,
+        CASE
+            WHEN COALESCE(pay.paid_amount, 0) <= 0.009 THEN 'UNPAID'
+            WHEN (m.amount - COALESCE(pay.paid_amount, 0)) > 0.01 THEN 'PARTIAL'
+            ELSE 'PAID'
+        END AS payment_status,
+        ROUND(COALESCE(pay.paid_amount, 0)::NUMERIC, 2)::DOUBLE PRECISION AS paid_amount,
+        ROUND((m.amount - COALESCE(pay.paid_amount, 0))::NUMERIC, 2)::DOUBLE PRECISION AS balance_amount,
+        COALESCE(pay.payment_date, '') AS payment_date,
+        COALESCE(pay.payment_mode, '') AS payment_mode,
+        COALESCE(pay.reference_no, '') AS reference_no,
+        COALESCE(pay.remarks, '') AS remarks
+    FROM monthly_records m
+    LEFT JOIN LATERAL (
+        SELECT
+            COALESCE(SUM(p.amount), 0) AS paid_amount,
+            STRING_AGG(p.payment_date, ', ' ORDER BY p.payment_date ASC, p.id ASC) AS payment_date,
+            STRING_AGG(DISTINCT NULLIF(TRIM(p.payment_mode), ''), ', ') AS payment_mode,
+            STRING_AGG(NULLIF(TRIM(p.reference_no), ''), ', ' ORDER BY p.payment_date ASC, p.id ASC) AS reference_no,
+            STRING_AGG(NULLIF(TRIM(p.remarks), ''), '; ' ORDER BY p.payment_date ASC, p.id ASC) AS remarks
+        FROM bnpl_payments p
+        WHERE p.office_id = m.office_id
+          AND p.is_deleted = 0
+          AND (
+              p.record_id = m.id
+              OR (
+                  p.record_id IS NULL
+                  AND COALESCE(TRIM(p.invoice_number), '') <> ''
+                  AND UPPER(TRIM(p.invoice_number)) = UPPER(TRIM(COALESCE(m.invoice_number, '')))
+                  AND p.contract_id = m.contract_id
+                  AND p.financial_year = m.financial_year
+              )
+          )
+    ) pay ON TRUE
+    WHERE {' AND '.join(where)}
+    ORDER BY m.month_order ASC, m.customer_name ASC, m.id ASC
+    """
+    with conn.cursor() as cur:
+        cur.execute(sql, params)
+        rows = [dict(r) for r in cur.fetchall()]
+
+    if status == "PENDING":
+        rows = [r for r in rows if r["payment_status"] in ("UNPAID", "PARTIAL")]
+    elif status in ("PAID", "PARTIAL", "UNPAID"):
+        rows = [r for r in rows if r["payment_status"] == status]
+
+    return rows
+
+
+@app.get("/api/reports/bnpl-invoices")
+def get_bnpl_invoice_report(
+    financial_year: str,
+    month_name: Optional[str] = "ALL",
+    status: str = "ALL",
+    search: Optional[str] = None,
+    user: dict = Depends(require_office_user),
+):
+    conn = get_db()
+    try:
+        rows = compute_bnpl_invoice_report(conn, user["office_id"], financial_year, month_name, status, search)
+    finally:
+        conn.close()
+
+    paid_count = sum(1 for r in rows if r["payment_status"] == "PAID")
+    partial_count = sum(1 for r in rows if r["payment_status"] == "PARTIAL")
+    unpaid_count = sum(1 for r in rows if r["payment_status"] == "UNPAID")
+    summary = {
+        "total_bills": len(rows),
+        "paid_bills": paid_count,
+        "partial_bills": partial_count,
+        "unpaid_bills": unpaid_count,
+        "total_billed": round(sum(r["billed_amount"] for r in rows), 2),
+        "total_paid": round(sum(r["paid_amount"] for r in rows), 2),
+        "total_balance": round(sum(r["balance_amount"] for r in rows), 2),
+    }
+    return {"summary": summary, "rows": rows}
+
+
+@app.get("/api/reports/bnpl-invoices/export")
+def export_bnpl_invoice_report(
+    financial_year: str,
+    month_name: Optional[str] = "ALL",
+    status: str = "ALL",
+    search: Optional[str] = None,
+    user: dict = Depends(require_office_user),
+):
+    conn = get_db()
+    try:
+        rows = compute_bnpl_invoice_report(conn, user["office_id"], financial_year, month_name, status, search)
+    finally:
+        conn.close()
+
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "BNPL Invoice Payment Status"
+    headers = [
+        "Month", "Customer Name", "Customer ID", "Contract ID", "Category",
+        "Invoice No.", "Articles", "Billed Amount (Rs.)", "Status",
+        "Payment Date(s)", "Paid Amount (Rs.)", "Balance Due (Rs.)",
+        "Payment Mode(s)", "Reference / UTR No.", "Remarks",
+    ]
+    ws.append(headers)
+    header_fill = PatternFill(start_color="B91C1C", end_color="B91C1C", fill_type="solid")
+    header_font = Font(color="FFFFFF", bold=True)
+    for c_i in range(1, len(headers) + 1):
+        ws.cell(row=1, column=c_i).fill = header_fill
+        ws.cell(row=1, column=c_i).font = header_font
+
+    for r in rows:
+        ws.append([
+            r["month_name"], r["customer_name"], r["customer_id"], r["contract_id"],
+            r["category"] or "", r["invoice_number"], r["articles"], r["billed_amount"],
+            r["payment_status"], r["payment_date"], r["paid_amount"], r["balance_amount"],
+            r["payment_mode"], r["reference_no"], r["remarks"],
+        ])
+
+    ws.append([
+        "GRAND TOTAL", "", "", "", "", "",
+        sum(r["articles"] for r in rows),
+        round(sum(r["billed_amount"] for r in rows), 2),
+        f"Paid: {sum(1 for r in rows if r['payment_status'] == 'PAID')} | Partial: {sum(1 for r in rows if r['payment_status'] == 'PARTIAL')} | Unpaid: {sum(1 for r in rows if r['payment_status'] == 'UNPAID')}",
+        "",
+        round(sum(r["paid_amount"] for r in rows), 2),
+        round(sum(r["balance_amount"] for r in rows), 2),
+        "", "", "",
+    ])
+    for c_i in range(1, len(headers) + 1):
+        ws.cell(row=ws.max_row, column=c_i).font = Font(bold=True)
+
+    buf = io.BytesIO()
+    wb.save(buf)
+    buf.seek(0)
+    filename = f"BNPL_Invoice_Payment_Report_{financial_year}_{month_name or 'ALL'}_{status}.xlsx"
+    return StreamingResponse(
+        buf,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": f"attachment; filename={filename}"},
+    )
 
 
 # ---------------- FY DUES REPORT (OFFICE ISOLATED) ----------------
@@ -2557,3 +3001,122 @@ def serve_home():
 
 if os.path.isdir("static"):
     app.mount("/static", StaticFiles(directory="static"), name="static")
+```
+
+---
+
+### ২. `static/index.html`-এ ছোট ৩টি অংশ আপডেট করুন:
+
+#### পরিবর্তন ১: `#bbStatus` ড্রপডাউনে `PENDING` ও `PARTIAL` অপশন যোগ করুন
+`static/index.html`-এ `<select id="bbStatus" ...>` খুঁজে নিয়ে নিচের কোড দিয়ে রিপ্লেস করুন:
+```html
+            <select id="bbStatus" class="w-full border border-slate-300 rounded-lg px-2.5 py-2 text-sm">
+              <option value="ALL">All Invoices</option>
+              <option value="PENDING">Pending (Unpaid &amp; Partial)</option>
+              <option value="UNPAID">UNPAID Only</option>
+              <option value="PARTIAL">PARTIAL Paid Only</option>
+              <option value="PAID">PAID Only</option>
+            </select>
+```
+
+#### পরিবর্তন ২: `onPayContractChange()` ও `onPayBillSelect()` আপডেট করুন
+`<script>`-এর ভেতর `async function onPayContractChange()` এবং `function onPayBillSelect()` খুঁজে নিয়ে নিচের অংশ দিয়ে রিপ্লেস করুন:
+```javascript
+async function onPayContractChange() {
+  updateCustomerBalancePreview();
+  const fy = document.getElementById("globalFY").value;
+  const cid = document.getElementById("payContract").value;
+  const sel = document.getElementById("payBillId");
+  const hint = document.getElementById("payBillHint");
+  const btn = document.getElementById("paySubmitBtn");
+
+  unpaidBillsMap = {};
+  if (!cid) {
+    sel.innerHTML = `<option value="">-- Select Contract First --</option>`;
+    hint.textContent = "";
+    btn.disabled = true;
+    return;
+  }
+
+  try {
+    const bills = await (await api(`/api/bnpl/unpaid-bills?financial_year=${encodeURIComponent(fy)}&contract_id=${encodeURIComponent(cid)}`)).json();
+    if (!bills.length) {
+      sel.innerHTML = `<option value="">-- No pending BNPL bills for FY ${fy} --</option>`;
+      hint.textContent = `All BNPL bills for this contract in FY ${fy} are already paid (or none uploaded).`;
+      document.getElementById("payAmount").value = "";
+      document.getElementById("payAmount").removeAttribute("max");
+      btn.disabled = true;
+      return;
+    }
+
+    bills.forEach(b => unpaidBillsMap[b.id] = b);
+    sel.innerHTML = bills.map(b => {
+      const extra = b.paid_amount > 0
+        ? ` (Paid ₹ ${fmt(b.paid_amount)} / ₹ ${fmt(b.billed_amount)})`
+        : ` (Bill: ₹ ${fmt(b.billed_amount)})`;
+      return `<option value="${b.id}">${b.invoice_number || 'NO-INV'} | ${b.month_name} | Due: ₹ ${fmt(b.due_amount)}${extra}</option>`;
+    }).join("");
+    btn.disabled = false;
+    onPayBillSelect();
+  } catch (err) {
+    sel.innerHTML = `<option value="">Error loading bills</option>`;
+    hint.textContent = err.message;
+    btn.disabled = true;
+  }
+}
+
+function onPayBillSelect() {
+  const billId = document.getElementById("payBillId").value;
+  const b = unpaidBillsMap[billId];
+  const hint = document.getElementById("payBillHint");
+  const amtEl = document.getElementById("payAmount");
+  if (!b) {
+    hint.textContent = "";
+    amtEl.removeAttribute("max");
+    return;
+  }
+  amtEl.value = Number(b.due_amount).toFixed(2);
+  amtEl.max = Number(b.due_amount).toFixed(2);
+  hint.textContent = b.paid_amount > 0
+    ? `Month: ${b.month_name} | Inv: ${b.invoice_number || 'N/A'} | Billed: ₹ ${fmt(b.billed_amount)} | Paid: ₹ ${fmt(b.paid_amount)} | Remaining Due: ₹ ${fmt(b.due_amount)}`
+    : `Month: ${b.month_name} | Inv: ${b.invoice_number || 'N/A'} | Billed: ₹ ${fmt(b.billed_amount)}`;
+}
+```
+
+#### পরিবর্তন ৩: `loadBnplBillsReport()` আপডেট করুন (যাতে `PARTIAL` স্ট্যাটাস হলুদ ব্যাজে ও সামারিতে দেখায়)
+`<script>`-এর ভেতর `async function loadBnplBillsReport()` খুঁজে নিয়ে নিচের কোড দিয়ে রিপ্লেস করুন:
+```javascript
+async function loadBnplBillsReport() {
+  const data = await (await api("/api/reports/bnpl-invoices?" + bnplBillsQueryStr())).json();
+  const s = data.summary;
+  document.getElementById("bbSummary").innerHTML = `
+    <div class="bg-slate-50 p-3.5 rounded-xl border border-slate-200">
+      Invoices: <b>${fmtInt(s.total_bills)}</b> (<span class="text-emerald-700">Paid: ${fmtInt(s.paid_bills)}</span> | <span class="text-amber-700">Partial: ${fmtInt(s.partial_bills)}</span> | <span class="text-red-700">Unpaid: ${fmtInt(s.unpaid_bills)}</span>)
+    </div>
+    <div class="bg-blue-50 p-3.5 rounded-xl border border-blue-200 text-blue-900">Total Billed: <b>₹ ${fmt(s.total_billed)}</b></div>
+    <div class="bg-emerald-50 p-3.5 rounded-xl border border-emerald-200 text-emerald-900">Total Paid: <b>₹ ${fmt(s.total_paid)}</b></div>
+    <div class="bg-red-50 p-3.5 rounded-xl border border-red-200 text-red-800">Remaining Due: <b>₹ ${fmt(s.total_balance)}</b></div>
+  `;
+
+  document.getElementById("bbTable").innerHTML = data.rows.map(r => {
+    let badge = "bg-red-100 text-red-800";
+    if (r.payment_status === "PAID") badge = "bg-emerald-100 text-emerald-800";
+    else if (r.payment_status === "PARTIAL") badge = "bg-amber-100 text-amber-800";
+    const hasPay = r.paid_amount > 0;
+    return `
+    <tr class="hover:bg-slate-50">
+      <td class="p-3">${r.month_name}</td>
+      <td class="p-3 font-medium text-slate-900">${r.customer_name}</td>
+      <td class="p-3 font-mono text-xs">${r.contract_id}</td>
+      <td class="p-3 font-mono text-xs font-semibold">${r.invoice_number || '-'}</td>
+      <td class="p-3 text-right font-semibold">₹ ${fmt(r.billed_amount)}</td>
+      <td class="p-3"><span class="px-2 py-0.5 rounded-full text-xs font-semibold ${badge}">${r.payment_status}</span></td>
+      <td class="p-3">${r.payment_date || '-'}</td>
+      <td class="p-3 text-right text-emerald-700 font-medium">${hasPay ? '₹ ' + fmt(r.paid_amount) : '-'}</td>
+      <td class="p-3 text-right font-bold ${r.balance_amount > 0 ? 'text-red-700' : 'text-slate-700'}">₹ ${fmt(r.balance_amount)}</td>
+      <td class="p-3">${r.payment_mode || '-'}</td>
+      <td class="p-3">${r.reference_no || '-'}</td>
+      <td class="p-3">${r.remarks || '-'}</td>
+    </tr>`;
+  }).join("") || `<tr><td colspan="12" class="p-6 text-center text-slate-400">No BNPL invoices found for the selected criteria.</td></tr>`;
+}
