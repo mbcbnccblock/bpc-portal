@@ -229,6 +229,10 @@
         <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M17 9V7a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2m2 4h10a2 2 0 002-2v-6a2 2 0 00-2-2H9a2 2 0 00-2 2v6a2 2 0 002 2zm7-5a2 2 0 11-4 0 2 2 0 014 0z"/></svg>
         BNPL Payments
       </button>
+      <button onclick="showTab('bnplbills')" class="tab-btn flex items-center gap-1.5 px-3.5 py-2 rounded-xl transition" data-tab="bnplbills">
+        <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-6 9l2 2 4-4"/></svg>
+        BNPL Invoice Report
+      </button>
       <button onclick="showTab('dues')" class="tab-btn flex items-center gap-1.5 px-3.5 py-2 rounded-xl transition" data-tab="dues">
         <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 17v-2m3 2v-4m3 4v-6m2 10H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/></svg>
         FY Dues Report
@@ -348,7 +352,7 @@
       </div>
     </section>
 
-    <!-- BILLING ENTRIES / INVOICES (NO ID COLUMN) -->
+    <!-- BILLING ENTRIES / INVOICES -->
     <section id="tab-entries" class="tab-panel hidden space-y-4">
       <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-5">
         <div class="flex flex-wrap items-center justify-between gap-2 mb-4">
@@ -406,23 +410,29 @@
     <!-- BNPL PAYMENTS -->
     <section id="tab-payments" class="tab-panel hidden space-y-6">
       <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-6">
-        <h2 class="font-bold text-lg text-slate-900 mb-4">Enter BNPL Customer Payment (Single Entry)</h2>
+        <h2 class="font-bold text-lg text-slate-900 mb-1">Enter BNPL Customer Payment (Against Specific Bill / Invoice)</h2>
+        <p class="text-xs text-slate-500 mb-4">Supports full and part-payments up to the pending bill balance. Once fully paid, no further payment can be entered against that bill.</p>
         <form id="payForm" class="grid grid-cols-1 md:grid-cols-3 gap-4">
           <div>
-            <label class="block text-xs font-semibold text-slate-600 mb-1">BNPL Customer / Contract</label>
-            <select id="payContract" required class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm" onchange="updateCustomerBalancePreview()"></select>
+            <label class="block text-xs font-semibold text-slate-600 mb-1">BNPL Customer / Contract *</label>
+            <select id="payContract" required class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm" onchange="onPayContractChange()"></select>
             <p id="payBalanceHint" class="text-xs text-blue-700 font-medium mt-1"></p>
           </div>
           <div>
-            <label class="block text-xs font-semibold text-slate-600 mb-1">Payment Date</label>
+            <label class="block text-xs font-semibold text-slate-600 mb-1">Select Pending Bill / Invoice *</label>
+            <select id="payBillId" required class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm" onchange="onPayBillSelect()"></select>
+            <p id="payBillHint" class="text-xs text-amber-700 font-medium mt-1"></p>
+          </div>
+          <div>
+            <label class="block text-xs font-semibold text-slate-600 mb-1">Payment Date *</label>
             <input id="payDate" type="date" required class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm" />
           </div>
           <div>
-            <label class="block text-xs font-semibold text-slate-600 mb-1">Amount Paid (Rs.)</label>
-            <input id="payAmount" type="number" step="0.01" required class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm" />
+            <label class="block text-xs font-semibold text-slate-600 mb-1">Amount Paid (Rs.) *</label>
+            <input id="payAmount" type="number" step="0.01" min="0.01" required class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm" />
           </div>
           <div>
-            <label class="block text-xs font-semibold text-slate-600 mb-1">Payment Mode</label>
+            <label class="block text-xs font-semibold text-slate-600 mb-1">Payment Mode *</label>
             <select id="payMode" class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm">
               <option>NEFT/RTGS</option><option>Cheque</option><option>DD</option>
               <option>Online/UPI</option><option>Cash</option><option>Adjustment</option>
@@ -432,16 +442,12 @@
             <label class="block text-xs font-semibold text-slate-600 mb-1">UTR / Cheque / Receipt No.</label>
             <input id="payRef" type="text" class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm" />
           </div>
-          <div>
-            <label class="block text-xs font-semibold text-slate-600 mb-1">Invoice No. (Optional)</label>
-            <input id="payInvoice" type="text" class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm" />
-          </div>
           <div class="md:col-span-2">
             <label class="block text-xs font-semibold text-slate-600 mb-1">Remarks</label>
             <input id="payRemarks" type="text" class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm" />
           </div>
           <div class="flex items-end">
-            <button class="w-full bg-emerald-700 hover:bg-emerald-800 text-white font-semibold py-2.5 px-4 rounded-xl text-sm shadow-sm transition">Save Payment</button>
+            <button id="paySubmitBtn" class="w-full bg-emerald-700 hover:bg-emerald-800 disabled:opacity-50 text-white font-semibold py-2.5 px-4 rounded-xl text-sm shadow-sm transition">Save Payment</button>
           </div>
         </form>
         <p id="payMsg" class="mt-2 text-sm"></p>
@@ -451,7 +457,7 @@
         <div class="flex flex-wrap items-center justify-between gap-3 mb-4">
           <div>
             <h2 class="font-bold text-lg text-slate-900">Bulk Upload BNPL Payments via Excel (.xlsx)</h2>
-            <p class="text-xs text-slate-500">Mandatory columns (<span class="text-red-700 font-semibold">*</span>) are highlighted in Red in the template, with active Contract IDs on Sheet 2.</p>
+            <p class="text-xs text-slate-500">Mandatory columns (<span class="text-red-700 font-semibold">*</span>) including <b>Contract ID *</b> &amp; <b>Invoice No *</b> are highlighted in Red. Pending BNPL bills (with remaining balance) are listed on Sheet 2.</p>
           </div>
           <button type="button" onclick="downloadPaymentTemplate()" class="bg-slate-800 hover:bg-slate-900 text-white text-xs font-semibold px-4 py-2 rounded-xl shadow-sm transition">
             Download Excel Template
@@ -476,11 +482,69 @@
             <thead class="bg-slate-100/80 text-slate-600 uppercase text-[11px] tracking-wider">
               <tr>
                 <th class="p-3">Date</th><th class="p-3">Customer</th><th class="p-3">Contract</th>
-                <th class="p-3">Invoice No.</th><th class="p-3">Mode</th><th class="p-3">Ref No.</th>
-                <th class="p-3 text-right">Amount</th><th class="p-3">Entered By</th><th class="p-3">Action</th>
+                <th class="p-3">Bill Month</th><th class="p-3">Invoice No.</th><th class="p-3">Mode</th>
+                <th class="p-3">Ref No.</th><th class="p-3 text-right">Amount</th><th class="p-3">Entered By</th><th class="p-3">Action</th>
               </tr>
             </thead>
             <tbody id="payTable" class="divide-y divide-slate-100"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- BNPL INVOICE-WISE PAYMENT REPORT -->
+    <section id="tab-bnplbills" class="tab-panel hidden space-y-4">
+      <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-6">
+        <div class="mb-4">
+          <h2 class="font-bold text-lg text-slate-900">BNPL Invoice-wise Payment Status Report</h2>
+          <p class="text-xs text-slate-500">Track which specific BNPL bill/invoice is PAID, PARTIAL, or UNPAID, along with payment date(s), mode, and reference number.</p>
+        </div>
+        <div class="grid grid-cols-1 md:grid-cols-5 gap-3 items-end">
+          <div>
+            <label class="block text-xs font-semibold text-slate-600 mb-1">Month</label>
+            <select id="bbMonth" class="w-full border border-slate-300 rounded-lg px-2.5 py-2 text-sm">
+              <option value="ALL">All Months</option>
+              <option>April</option><option>May</option><option>June</option>
+              <option>July</option><option>August</option><option>September</option>
+              <option>October</option><option>November</option><option>December</option>
+              <option>January</option><option>February</option><option>March</option>
+            </select>
+          </div>
+          <div>
+            <label class="block text-xs font-semibold text-slate-600 mb-1">Payment Status</label>
+            <select id="bbStatus" class="w-full border border-slate-300 rounded-lg px-2.5 py-2 text-sm">
+              <option value="ALL">All Invoices</option>
+              <option value="PENDING">Pending (Unpaid &amp; Partial)</option>
+              <option value="UNPAID">UNPAID Only</option>
+              <option value="PARTIAL">PARTIAL Paid Only</option>
+              <option value="PAID">PAID Only</option>
+            </select>
+          </div>
+          <div class="md:col-span-2">
+            <label class="block text-xs font-semibold text-slate-600 mb-1">Search (Customer / Contract / Invoice No.)</label>
+            <input id="bbSearch" type="text" placeholder="Type customer name, contract or invoice no..." class="w-full border border-slate-300 rounded-lg px-2.5 py-2 text-sm" />
+          </div>
+          <div class="flex gap-2">
+            <button onclick="loadBnplBillsReport()" class="bg-red-700 hover:bg-red-800 text-white px-3.5 py-2 rounded-xl text-sm font-semibold shadow-sm transition">Generate</button>
+            <button onclick="exportBnplBillsReport()" class="bg-emerald-700 hover:bg-emerald-800 text-white px-3.5 py-2 rounded-xl text-sm font-semibold shadow-sm transition">Excel</button>
+          </div>
+        </div>
+        <div id="bbSummary" class="mt-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-sm"></div>
+      </div>
+
+      <div class="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
+        <div class="overflow-x-auto max-h-[65vh]">
+          <table class="w-full text-xs sm:text-sm text-left tabular-nums whitespace-nowrap">
+            <thead class="bg-slate-100 text-slate-600 uppercase text-[11px] tracking-wider sticky top-0 z-10">
+              <tr>
+                <th class="p-3">Month</th><th class="p-3">Customer Name</th><th class="p-3">Contract ID</th>
+                <th class="p-3">Invoice No.</th><th class="p-3 text-right">Billed (Rs.)</th>
+                <th class="p-3">Status</th><th class="p-3">Pay Date(s)</th>
+                <th class="p-3 text-right">Paid (Rs.)</th><th class="p-3 text-right">Balance Due (Rs.)</th>
+                <th class="p-3">Mode</th><th class="p-3">Ref / UTR</th><th class="p-3">Remarks</th>
+              </tr>
+            </thead>
+            <tbody id="bbTable" class="divide-y divide-slate-100"></tbody>
           </table>
         </div>
       </div>
@@ -1176,6 +1240,7 @@ function showTab(name) {
   if (name === "dashboard") loadDashboard();
   if (name === "entries") loadEntries();
   if (name === "payments") loadPaymentsView();
+  if (name === "bnplbills") loadBnplBillsReport();
   if (name === "dues") loadDues();
   if (name === "custom") loadCustomReport();
 }
@@ -1312,7 +1377,10 @@ async function loadEntries() {
   }).join("") || `<tr><td colspan="9" class="p-6 text-center text-slate-400">No entries found for FY ${fy}.</td></tr>`;
 }
 
+// ---------------- BNPL PAYMENTS ----------------
 let duesCache = {};
+let unpaidBillsMap = {};
+
 async function loadPaymentsView() {
   const fy = document.getElementById("globalFY").value;
   const [custs, pays, duesRes] = await Promise.all([
@@ -1324,22 +1392,27 @@ async function loadPaymentsView() {
   duesRes.rows.forEach(r => duesCache[r.contract_id] = r);
   document.getElementById("payContract").innerHTML = custs.map(c =>
     `<option value="${c.contract_id}">${c.customer_name} [${c.category}] — ${c.contract_id}</option>`
-  ).join("");
-  updateCustomerBalancePreview();
+  ).join("") || `<option value="">-- No BNPL Customers --</option>`;
+
+  await onPayContractChange();
 
   const isSup = currentUser.role === "supervisor";
   document.getElementById("payTable").innerHTML = pays.map(p => {
-    deleteSummaryCache[`payment_${p.id}`] = `${p.customer_name} (${p.contract_id}) | Date: ${p.payment_date} | ₹ ${fmt(p.amount)}`;
+    deleteSummaryCache[`payment_${p.id}`] = `${p.customer_name} (${p.contract_id}) | Inv: ${p.invoice_number || 'N/A'} | Date: ${p.payment_date} | ₹ ${fmt(p.amount)}`;
     return `
     <tr class="hover:bg-slate-50">
-      <td class="p-3">${p.payment_date}</td><td class="p-3 font-medium text-slate-900">${p.customer_name}</td>
-      <td class="p-3 font-mono text-xs">${p.contract_id}</td><td class="p-3">${p.invoice_number || '-'}</td>
-      <td class="p-3">${p.payment_mode}</td><td class="p-3">${p.reference_no || '-'}</td>
+      <td class="p-3">${p.payment_date}</td>
+      <td class="p-3 font-medium text-slate-900">${p.customer_name}</td>
+      <td class="p-3 font-mono text-xs">${p.contract_id}</td>
+      <td class="p-3">${p.bill_month || '-'}</td>
+      <td class="p-3 font-mono text-xs">${p.invoice_number || '-'}</td>
+      <td class="p-3">${p.payment_mode}</td>
+      <td class="p-3">${p.reference_no || '-'}</td>
       <td class="p-3 text-right font-semibold text-emerald-700">₹ ${fmt(p.amount)}</td>
       <td class="p-3">${p.entered_by}</td>
       <td class="p-3">${isSup ? `<button onclick="openDeleteByKey('payment', ${p.id})" class="text-red-700 hover:text-red-900 underline text-xs font-medium">Delete</button>` : '-'}</td>
     </tr>`;
-  }).join("") || `<tr><td colspan="9" class="p-6 text-center text-slate-400">No payments recorded for FY ${fy}</td></tr>`;
+  }).join("") || `<tr><td colspan="10" class="p-6 text-center text-slate-400">No payments recorded for FY ${fy}</td></tr>`;
 }
 
 function updateCustomerBalancePreview() {
@@ -1350,23 +1423,90 @@ function updateCustomerBalancePreview() {
     : "";
 }
 
+async function onPayContractChange() {
+  updateCustomerBalancePreview();
+  const fy = document.getElementById("globalFY").value;
+  const cid = document.getElementById("payContract").value;
+  const sel = document.getElementById("payBillId");
+  const hint = document.getElementById("payBillHint");
+  const btn = document.getElementById("paySubmitBtn");
+
+  unpaidBillsMap = {};
+  if (!cid) {
+    sel.innerHTML = `<option value="">-- Select Contract First --</option>`;
+    hint.textContent = "";
+    btn.disabled = true;
+    return;
+  }
+
+  try {
+    const bills = await (await api(`/api/bnpl/unpaid-bills?financial_year=${encodeURIComponent(fy)}&contract_id=${encodeURIComponent(cid)}`)).json();
+    if (!bills.length) {
+      sel.innerHTML = `<option value="">-- No pending BNPL bills for FY ${fy} --</option>`;
+      hint.textContent = `All BNPL bills for this contract in FY ${fy} are already paid (or none uploaded).`;
+      document.getElementById("payAmount").value = "";
+      document.getElementById("payAmount").removeAttribute("max");
+      btn.disabled = true;
+      return;
+    }
+
+    bills.forEach(b => unpaidBillsMap[b.id] = b);
+    sel.innerHTML = bills.map(b => {
+      const extra = b.paid_amount > 0
+        ? ` (Paid ₹ ${fmt(b.paid_amount)} / ₹ ${fmt(b.billed_amount)})`
+        : ` (Bill: ₹ ${fmt(b.billed_amount)})`;
+      return `<option value="${b.id}">${b.invoice_number || 'NO-INV'} | ${b.month_name} | Due: ₹ ${fmt(b.due_amount)}${extra}</option>`;
+    }).join("");
+    btn.disabled = false;
+    onPayBillSelect();
+  } catch (err) {
+    sel.innerHTML = `<option value="">Error loading bills</option>`;
+    hint.textContent = err.message;
+    btn.disabled = true;
+  }
+}
+
+function onPayBillSelect() {
+  const billId = document.getElementById("payBillId").value;
+  const b = unpaidBillsMap[billId];
+  const hint = document.getElementById("payBillHint");
+  const amtEl = document.getElementById("payAmount");
+  if (!b) {
+    hint.textContent = "";
+    amtEl.removeAttribute("max");
+    return;
+  }
+  amtEl.value = Number(b.due_amount).toFixed(2);
+  amtEl.max = Number(b.due_amount).toFixed(2);
+  hint.textContent = b.paid_amount > 0
+    ? `Month: ${b.month_name} | Inv: ${b.invoice_number || 'N/A'} | Billed: ₹ ${fmt(b.billed_amount)} | Paid: ₹ ${fmt(b.paid_amount)} | Remaining Due: ₹ ${fmt(b.due_amount)}`
+    : `Month: ${b.month_name} | Inv: ${b.invoice_number || 'N/A'} | Billed: ₹ ${fmt(b.billed_amount)}`;
+}
+
 document.getElementById("payForm").onsubmit = async (e) => {
   e.preventDefault();
+  const billId = document.getElementById("payBillId").value;
+  if (!billId) {
+    document.getElementById("payMsg").textContent = "Please select a pending BNPL bill/invoice.";
+    document.getElementById("payMsg").className = "mt-2 text-sm text-red-600";
+    return;
+  }
   const fd = new FormData();
   fd.append("financial_year", document.getElementById("globalFY").value);
   fd.append("contract_id", document.getElementById("payContract").value);
+  fd.append("record_id", billId);
   fd.append("payment_date", document.getElementById("payDate").value);
   fd.append("amount", document.getElementById("payAmount").value);
   fd.append("payment_mode", document.getElementById("payMode").value);
   fd.append("reference_no", document.getElementById("payRef").value);
-  fd.append("invoice_number", document.getElementById("payInvoice").value);
   fd.append("remarks", document.getElementById("payRemarks").value);
   try {
-    await api("/api/payments", { method: "POST", body: fd });
-    document.getElementById("payMsg").textContent = "Payment saved successfully!";
+    const res = await (await api("/api/payments", { method: "POST", body: fd })).json();
+    document.getElementById("payMsg").textContent = res.message || "Payment saved successfully!";
     document.getElementById("payMsg").className = "mt-2 text-sm text-emerald-700 font-medium";
     document.getElementById("payAmount").value = "";
     document.getElementById("payRef").value = "";
+    document.getElementById("payRemarks").value = "";
     loadPaymentsView();
   } catch (err) {
     document.getElementById("payMsg").textContent = err.message;
@@ -1375,7 +1515,8 @@ document.getElementById("payForm").onsubmit = async (e) => {
 };
 
 function downloadPaymentTemplate() {
-  downloadExcel("/api/payments/template", "BNPL_Payments_Upload_Template.xlsx");
+  const fy = document.getElementById("globalFY").value;
+  downloadExcel(`/api/payments/template?financial_year=${encodeURIComponent(fy)}`, `BNPL_Payments_Template_${fy}.xlsx`);
 }
 
 document.getElementById("payUploadForm").onsubmit = async (e) => {
@@ -1400,6 +1541,56 @@ document.getElementById("payUploadForm").onsubmit = async (e) => {
   }
 };
 
+// ---------------- BNPL INVOICE-WISE PAYMENT REPORT ----------------
+function bnplBillsQueryStr() {
+  const fy = document.getElementById("globalFY").value;
+  const m = document.getElementById("bbMonth").value;
+  const st = document.getElementById("bbStatus").value;
+  const q = encodeURIComponent(document.getElementById("bbSearch").value);
+  return `financial_year=${encodeURIComponent(fy)}&month_name=${encodeURIComponent(m)}&status=${encodeURIComponent(st)}&search=${q}`;
+}
+
+async function loadBnplBillsReport() {
+  const data = await (await api("/api/reports/bnpl-invoices?" + bnplBillsQueryStr())).json();
+  const s = data.summary;
+  document.getElementById("bbSummary").innerHTML = `
+    <div class="bg-slate-50 p-3.5 rounded-xl border border-slate-200">
+      Invoices: <b>${fmtInt(s.total_bills)}</b> (<span class="text-emerald-700">Paid: ${fmtInt(s.paid_bills)}</span> | <span class="text-amber-700">Partial: ${fmtInt(s.partial_bills)}</span> | <span class="text-red-700">Unpaid: ${fmtInt(s.unpaid_bills)}</span>)
+    </div>
+    <div class="bg-blue-50 p-3.5 rounded-xl border border-blue-200 text-blue-900">Total Billed: <b>₹ ${fmt(s.total_billed)}</b></div>
+    <div class="bg-emerald-50 p-3.5 rounded-xl border border-emerald-200 text-emerald-900">Total Paid: <b>₹ ${fmt(s.total_paid)}</b></div>
+    <div class="bg-red-50 p-3.5 rounded-xl border border-red-200 text-red-800">Remaining Due: <b>₹ ${fmt(s.total_balance)}</b></div>
+  `;
+
+  document.getElementById("bbTable").innerHTML = data.rows.map(r => {
+    let badge = "bg-red-100 text-red-800";
+    if (r.payment_status === "PAID") badge = "bg-emerald-100 text-emerald-800";
+    else if (r.payment_status === "PARTIAL") badge = "bg-amber-100 text-amber-800";
+    const hasPay = r.paid_amount > 0;
+    return `
+    <tr class="hover:bg-slate-50">
+      <td class="p-3">${r.month_name}</td>
+      <td class="p-3 font-medium text-slate-900">${r.customer_name}</td>
+      <td class="p-3 font-mono text-xs">${r.contract_id}</td>
+      <td class="p-3 font-mono text-xs font-semibold">${r.invoice_number || '-'}</td>
+      <td class="p-3 text-right font-semibold">₹ ${fmt(r.billed_amount)}</td>
+      <td class="p-3"><span class="px-2 py-0.5 rounded-full text-xs font-semibold ${badge}">${r.payment_status}</span></td>
+      <td class="p-3">${r.payment_date || '-'}</td>
+      <td class="p-3 text-right text-emerald-700 font-medium">${hasPay ? '₹ ' + fmt(r.paid_amount) : '-'}</td>
+      <td class="p-3 text-right font-bold ${r.balance_amount > 0 ? 'text-red-700' : 'text-slate-700'}">₹ ${fmt(r.balance_amount)}</td>
+      <td class="p-3">${r.payment_mode || '-'}</td>
+      <td class="p-3">${r.reference_no || '-'}</td>
+      <td class="p-3">${r.remarks || '-'}</td>
+    </tr>`;
+  }).join("") || `<tr><td colspan="12" class="p-6 text-center text-slate-400">No BNPL invoices found for the selected criteria.</td></tr>`;
+}
+
+function exportBnplBillsReport() {
+  const fy = document.getElementById("globalFY").value;
+  downloadExcel(`/api/reports/bnpl-invoices/export?${bnplBillsQueryStr()}`, `BNPL_Invoice_Report_${fy}.xlsx`);
+}
+
+// ---------------- FY DUES REPORT ----------------
 function duesQueryStr() {
   const fy = document.getElementById("globalFY").value;
   const m = document.getElementById("duesMonth").value;
@@ -1579,7 +1770,6 @@ async function downloadExcel(url, filename) {
     const a = document.createElement("a");
     a.href = URL.createObjectURL(blob);
     a.download = filename;
-    document.createElementById("loginView");
     document.body.appendChild(a);
     a.click();
     a.remove();
