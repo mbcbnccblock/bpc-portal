@@ -1,15 +1,19 @@
+from contextlib import asynccontextmanager, contextmanager
+import gc
 import hashlib
 import hmac
 import io
 import os
 import re
+import time
 from datetime import date, datetime
 from decimal import Decimal, ROUND_HALF_UP
 from typing import List, Optional
 
 import pdfplumber
 import psycopg2
-from psycopg2.extras import RealDictCursor
+from psycopg2.extras import RealDictCursor, execute_values
+from psycopg2.pool import ThreadedConnectionPool
 from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, UploadFile
 from fastapi.responses import HTMLResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
@@ -157,16 +161,70 @@ NUMERIC_CUSTOM_COLS = {
     "disc_business_parcel", "disc_sp_inland_doc", "disc_sp_inland_parcel", "total_discount",
 }
 
-app = FastAPI(title="BPC Billing, BNPL Dues & Analytics Portal")
+_db_pool: Optional[ThreadedConnectionPool] = None
+_active_user_cache: dict = {}  # username -> (expires_at, is_valid)
 
 
-@app.get("/health")
-def health_check():
-    return {"status": "ok"}
+def get_pool() -> ThreadedConnectionPool:
+    global _db_pool
+    if _db_pool is None:
+        _db_pool = ThreadedConnectionPool(
+            minconn=1,
+            maxconn=10,
+            dsn=DATABASE_URL,
+            cursor_factory=RealDictCursor,
+            connect_timeout=10,
+            keepalives=1,
+            keepalives_idle=30,
+            keepalives_interval=10,
+            keepalives_count=5,
+        )
+    return _db_pool
 
 
-def get_db():
-    return psycopg2.connect(DATABASE_URL, cursor_factory=RealDictCursor)
+@contextmanager
+def get_db_conn():
+    pool = get_pool()
+    conn = None
+    for attempt in range(2):
+        c = pool.getconn()
+        try:
+            if c.closed:
+                pool.putconn(c, close=True)
+                continue
+            with c.cursor() as cur:
+                cur.execute("SELECT 1")
+            c.rollback()
+            conn = c
+            break
+        except (psycopg2.OperationalError, psycopg2.InterfaceError):
+            try:
+                pool.putconn(c, close=True)
+            except Exception:
+                pass
+            if attempt == 1:
+                raise
+    if conn is None:
+        conn = pool.getconn()
+
+    try:
+        yield conn
+    except Exception:
+        try:
+            if not conn.closed:
+                conn.rollback()
+        except Exception:
+            pass
+        raise
+    finally:
+        try:
+            if conn.closed:
+                pool.putconn(conn, close=True)
+            else:
+                conn.rollback()
+                pool.putconn(conn)
+        except Exception:
+            pass
 
 
 def hash_password(password: str) -> str:
@@ -174,9 +232,8 @@ def hash_password(password: str) -> str:
 
 
 def init_db():
-    conn = get_db()
     now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-    try:
+    with get_db_conn() as conn:
         with conn.cursor() as cur:
             cur.execute("""
             CREATE TABLE IF NOT EXISTS offices (
@@ -247,6 +304,7 @@ def init_db():
                 month_name TEXT NOT NULL,
                 month_order INTEGER NOT NULL,
                 filename TEXT NOT NULL,
+                source_type TEXT NOT NULL DEFAULT 'EXCEL',
                 row_count INTEGER NOT NULL DEFAULT 0,
                 total_articles INTEGER NOT NULL DEFAULT 0,
                 total_amount DOUBLE PRECISION NOT NULL DEFAULT 0,
@@ -259,6 +317,8 @@ def init_db():
             );
 
             ALTER TABLE upload_batches ADD COLUMN IF NOT EXISTS office_id TEXT NOT NULL DEFAULT 'MBC_CC_BLOCK';
+            ALTER TABLE upload_batches ADD COLUMN IF NOT EXISTS source_type TEXT NOT NULL DEFAULT 'EXCEL';
+            UPDATE upload_batches SET source_type = 'PDF' WHERE filename LIKE 'PDF_BILLS_%' AND source_type = 'EXCEL';
             CREATE INDEX IF NOT EXISTS idx_batches_office ON upload_batches(office_id);
 
             CREATE TABLE IF NOT EXISTS monthly_records (
@@ -337,7 +397,6 @@ def init_db():
             CREATE INDEX IF NOT EXISTS idx_payments_office_fy ON bnpl_payments(office_id, financial_year);
             CREATE INDEX IF NOT EXISTS idx_payments_record_id ON bnpl_payments(office_id, record_id);
 
-            -- Allow multiple part-payments against the same bill up to billed amount
             DROP INDEX IF EXISTS idx_unique_bnpl_record_payment;
 
             CREATE TABLE IF NOT EXISTS audit_logs (
@@ -382,11 +441,29 @@ def init_db():
                 )
 
         conn.commit()
-    finally:
-        conn.close()
 
 
-init_db()
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    init_db()
+    yield
+    global _db_pool
+    if _db_pool is not None:
+        _db_pool.closeall()
+        _db_pool = None
+
+
+app = FastAPI(title="BPC Billing, BNPL Dues & Analytics Portal", lifespan=lifespan)
+
+
+@app.get("/health")
+def health_check(db: int = 0):
+    if db == 1:
+        with get_db_conn() as conn:
+            with conn.cursor() as cur:
+                cur.execute("SELECT 1")
+        return {"status": "ok", "db": "connected"}
+    return {"status": "ok"}
 
 
 def log_audit(conn, action: str, user: dict, details: str, office_id: Optional[str] = None):
@@ -422,9 +499,38 @@ def get_current_user(authorization: Optional[str] = Header(None)):
     token = authorization.split(" ", 1)[1]
     try:
         data = serializer.loads(token, max_age=60 * 60 * 12)
-        return data
     except BadSignature:
         raise HTTPException(status_code=401, detail="Invalid or expired session")
+
+    uname = data.get("username", "")
+    oid = data.get("office_id", "")
+    now_ts = time.time()
+    cached = _active_user_cache.get((uname, oid))
+    if cached and cached[0] > now_ts:
+        if not cached[1]:
+            raise HTTPException(status_code=401, detail="Account or office is deactivated")
+        return data
+
+    with get_db_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """SELECT u.is_active AS u_active, u.office_id, o.is_active AS o_active
+                   FROM users u
+                   LEFT JOIN offices o ON u.office_id = o.office_id
+                   WHERE u.username = %s""",
+                (uname,),
+            )
+            row = cur.fetchone()
+    is_valid = bool(
+        row
+        and row["u_active"] == 1
+        and row["office_id"] == oid
+        and (data.get("role") == "superadmin" or row["o_active"] == 1)
+    )
+    _active_user_cache[(uname, oid)] = (now_ts + 30, is_valid)
+    if not is_valid:
+        raise HTTPException(status_code=401, detail="Account or office is deactivated")
+    return data
 
 
 def require_office_user(user: dict = Depends(get_current_user)):
@@ -839,12 +945,11 @@ def parse_bpc_bill_pdf(pdf_bytes: bytes) -> dict:
     }
 
 
-# ---------------- AUTH ----------------
+# ---------------- AUTH & METADATA ----------------
 
 @app.post("/api/login")
 def login(username: str = Form(...), password: str = Form(...)):
-    conn = get_db()
-    try:
+    with get_db_conn() as conn:
         with conn.cursor() as cur:
             cur.execute(
                 """SELECT u.*, o.office_name, o.is_active AS office_active
@@ -854,8 +959,6 @@ def login(username: str = Form(...), password: str = Form(...)):
                 (username.strip(),),
             )
             user = cur.fetchone()
-    finally:
-        conn.close()
 
     if not user or not hmac.compare_digest(user["password_hash"], hash_password(password)):
         raise HTTPException(status_code=401, detail="Invalid username or password")
@@ -884,8 +987,7 @@ def change_password(
 ):
     if len(new_password) < 6:
         raise HTTPException(status_code=400, detail="New password must be at least 6 characters")
-    conn = get_db()
-    try:
+    with get_db_conn() as conn:
         with conn.cursor() as cur:
             cur.execute("SELECT * FROM users WHERE username = %s", (user["username"],))
             row = cur.fetchone()
@@ -894,17 +996,33 @@ def change_password(
             cur.execute("UPDATE users SET password_hash = %s WHERE username = %s", (hash_password(new_password), user["username"]))
         log_audit(conn, "PASSWORD_CHANGE", user, "Changed account password", office_id=user["office_id"])
         conn.commit()
-    finally:
-        conn.close()
     return {"message": "Password updated successfully"}
+
+
+@app.get("/api/financial-years")
+def list_financial_years(user: dict = Depends(require_office_user)):
+    office_id = user["office_id"]
+    cur_fy = current_fy_str()
+    base_years = {"2024-25", "2025-26", "2026-27", cur_fy}
+    with get_db_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """SELECT DISTINCT financial_year FROM monthly_records WHERE office_id = %s AND is_deleted = 0
+                   UNION
+                   SELECT DISTINCT financial_year FROM bnpl_payments WHERE office_id = %s AND is_deleted = 0""",
+                (office_id, office_id),
+            )
+            for r in cur.fetchall():
+                if r["financial_year"]:
+                    base_years.add(r["financial_year"])
+    return {"current_fy": cur_fy, "years": sorted(base_years)}
 
 
 # ---------------- SUPER ADMIN: OFFICES & USERS ----------------
 
 @app.get("/api/admin/offices")
 def admin_list_offices(user: dict = Depends(require_superadmin)):
-    conn = get_db()
-    try:
+    with get_db_conn() as conn:
         with conn.cursor() as cur:
             cur.execute("""
                 SELECT o.office_id, o.office_name, o.is_active, o.created_at,
@@ -915,8 +1033,6 @@ def admin_list_offices(user: dict = Depends(require_superadmin)):
                 ORDER BY o.created_at ASC, o.office_name ASC
             """)
             return [dict(r) for r in cur.fetchall()]
-    finally:
-        conn.close()
 
 
 @app.post("/api/admin/offices")
@@ -933,8 +1049,7 @@ def admin_create_office(
         raise HTTPException(status_code=400, detail="Invalid office code")
 
     now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-    conn = get_db()
-    try:
+    with get_db_conn() as conn:
         with conn.cursor() as cur:
             cur.execute("SELECT office_id FROM offices WHERE office_id = %s", (oid,))
             if cur.fetchone():
@@ -945,8 +1060,6 @@ def admin_create_office(
             )
         log_audit(conn, "OFFICE_CREATE", user, f"Created office {name} ({oid})", office_id="SYSTEM")
         conn.commit()
-    finally:
-        conn.close()
     return {"message": f"Office '{name}' ({oid}) created successfully.", "office_id": oid}
 
 
@@ -964,8 +1077,7 @@ def admin_update_office(
     if not new_oid or new_oid == "SYSTEM":
         raise HTTPException(status_code=400, detail="Invalid Office Code")
 
-    conn = get_db()
-    try:
+    with get_db_conn() as conn:
         with conn.cursor() as cur:
             cur.execute("SELECT * FROM offices WHERE office_id = %s", (old_office_id,))
             existing = cur.fetchone()
@@ -995,8 +1107,7 @@ def admin_update_office(
             office_id="SYSTEM",
         )
         conn.commit()
-    finally:
-        conn.close()
+    _active_user_cache.clear()
 
     msg = f"Office updated to '{new_name}' ({new_oid})."
     if new_oid != old_office_id:
@@ -1006,8 +1117,7 @@ def admin_update_office(
 
 @app.post("/api/admin/offices/{office_id}/toggle")
 def admin_toggle_office(office_id: str, user: dict = Depends(require_superadmin)):
-    conn = get_db()
-    try:
+    with get_db_conn() as conn:
         with conn.cursor() as cur:
             cur.execute("SELECT * FROM offices WHERE office_id = %s", (office_id,))
             off = cur.fetchone()
@@ -1017,15 +1127,13 @@ def admin_toggle_office(office_id: str, user: dict = Depends(require_superadmin)
             cur.execute("UPDATE offices SET is_active = %s WHERE office_id = %s", (new_state, office_id))
         log_audit(conn, "OFFICE_STATUS", user, f"{'Activated' if new_state else 'Deactivated'} office {off['office_name']} ({office_id})", office_id="SYSTEM")
         conn.commit()
-    finally:
-        conn.close()
+    _active_user_cache.clear()
     return {"message": f"Office {'activated' if new_state else 'deactivated'} successfully."}
 
 
 @app.get("/api/admin/users")
 def admin_list_users(user: dict = Depends(require_superadmin)):
-    conn = get_db()
-    try:
+    with get_db_conn() as conn:
         with conn.cursor() as cur:
             cur.execute("""
                 SELECT u.id, u.username, u.role, u.full_name, u.office_id, u.is_active, o.office_name
@@ -1035,8 +1143,6 @@ def admin_list_users(user: dict = Depends(require_superadmin)):
                 ORDER BY o.office_name ASC, u.role DESC, u.username ASC
             """)
             return [dict(r) for r in cur.fetchall()]
-    finally:
-        conn.close()
 
 
 @app.post("/api/admin/users")
@@ -1057,8 +1163,7 @@ def admin_create_user(
     if len(pwd) < 6:
         raise HTTPException(status_code=400, detail="Password must be at least 6 characters")
 
-    conn = get_db()
-    try:
+    with get_db_conn() as conn:
         with conn.cursor() as cur:
             cur.execute("SELECT office_name FROM offices WHERE office_id = %s", (office_id,))
             off = cur.fetchone()
@@ -1076,8 +1181,6 @@ def admin_create_user(
             )
         log_audit(conn, "USER_CREATE", user, f"Created {role} '{uname}' for {off['office_name']} ({office_id})", office_id="SYSTEM")
         conn.commit()
-    finally:
-        conn.close()
     return {"message": f"User '{uname}' ({role}) created for {off['office_name']} with password '{pwd}'."}
 
 
@@ -1090,8 +1193,7 @@ def admin_reset_password(
     pwd = new_password.strip() if new_password and new_password.strip() else "Dop@1234"
     if len(pwd) < 6:
         raise HTTPException(status_code=400, detail="Password must be at least 6 characters")
-    conn = get_db()
-    try:
+    with get_db_conn() as conn:
         with conn.cursor() as cur:
             cur.execute("SELECT username, role, office_id FROM users WHERE id = %s AND role <> 'superadmin'", (user_id,))
             target = cur.fetchone()
@@ -1100,15 +1202,12 @@ def admin_reset_password(
             cur.execute("UPDATE users SET password_hash = %s WHERE id = %s", (hash_password(pwd), user_id))
         log_audit(conn, "ADMIN_PASSWORD_RESET", user, f"Reset password for {target['username']} ({target['office_id']})", office_id="SYSTEM")
         conn.commit()
-    finally:
-        conn.close()
     return {"message": f"Password updated to '{pwd}' for '{target['username']}'."}
 
 
 @app.post("/api/admin/users/{user_id}/toggle")
 def admin_toggle_user(user_id: int, user: dict = Depends(require_superadmin)):
-    conn = get_db()
-    try:
+    with get_db_conn() as conn:
         with conn.cursor() as cur:
             cur.execute("SELECT username, is_active, office_id FROM users WHERE id = %s AND role <> 'superadmin'", (user_id,))
             target = cur.fetchone()
@@ -1118,15 +1217,13 @@ def admin_toggle_user(user_id: int, user: dict = Depends(require_superadmin)):
             cur.execute("UPDATE users SET is_active = %s WHERE id = %s", (new_state, user_id))
         log_audit(conn, "USER_STATUS", user, f"{'Activated' if new_state else 'Deactivated'} user {target['username']}", office_id="SYSTEM")
         conn.commit()
-    finally:
-        conn.close()
+    _active_user_cache.clear()
     return {"message": f"User '{target['username']}' {'activated' if new_state else 'deactivated'}."}
 
 
 @app.post("/api/admin/users/{user_id}/delete")
 def admin_delete_user(user_id: int, user: dict = Depends(require_superadmin)):
-    conn = get_db()
-    try:
+    with get_db_conn() as conn:
         with conn.cursor() as cur:
             cur.execute("SELECT username, role, office_id FROM users WHERE id = %s AND role <> 'superadmin'", (user_id,))
             target = cur.fetchone()
@@ -1141,8 +1238,7 @@ def admin_delete_user(user_id: int, user: dict = Depends(require_superadmin)):
             office_id="SYSTEM",
         )
         conn.commit()
-    finally:
-        conn.close()
+    _active_user_cache.clear()
     return {"message": f"User '{target['username']}' deleted successfully."}
 
 
@@ -1152,16 +1248,13 @@ def admin_delete_user(user_id: int, user: dict = Depends(require_superadmin)):
 def download_monthly_upload_template(user: dict = Depends(require_office_user)):
     office_id = user["office_id"]
     office_name = user.get("office_name", office_id)
-    conn = get_db()
-    try:
+    with get_db_conn() as conn:
         with conn.cursor() as cur:
             cur.execute(
                 "SELECT customer_name, category, customer_id, contract_id, account_type FROM customers WHERE office_id = %s ORDER BY customer_name ASC",
                 (office_id,),
             )
             custs = cur.fetchall()
-    finally:
-        conn.close()
 
     wb = Workbook()
     ws = wb.active
@@ -1264,7 +1357,7 @@ def download_monthly_upload_template(user: dict = Depends(require_office_user)):
 
 
 @app.post("/api/upload")
-async def upload_excel(
+def upload_excel(
     financial_year: str = Form(...),
     month_name: str = Form(...),
     file: UploadFile = File(...),
@@ -1273,14 +1366,17 @@ async def upload_excel(
     office_id = user["office_id"]
     if month_name not in MONTH_ORDER:
         raise HTTPException(status_code=400, detail="Invalid month selected")
-    if not file.filename.lower().endswith((".xlsx", ".xlsm")):
+    fname = file.filename or "upload.xlsx"
+    if not fname.lower().endswith((".xlsx", ".xlsm")):
         raise HTTPException(status_code=400, detail="Please upload an .xlsx or .xlsm Excel file")
 
-    content = await file.read()
+    content = file.file.read()
     try:
         wb = load_workbook(io.BytesIO(content), data_only=True)
     except Exception as e:
         raise HTTPException(status_code=400, detail=f"Could not read Excel file: {e}")
+    finally:
+        del content
 
     ws = wb[month_name] if month_name in wb.sheetnames else wb.active
 
@@ -1304,13 +1400,60 @@ async def upload_excel(
     now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     m_order = MONTH_ORDER[month_name]
 
-    conn = get_db()
-    try:
+    parsed_items = []
+    cust_upsert_map = {}
+    total_articles = 0
+    total_amount = 0.0
+
+    for r in range(4, ws.max_row + 1):
+        cust_name = to_clean_str(ws.cell(row=r, column=1).value)
+        category = to_clean_str(ws.cell(row=r, column=2).value)
+        cust_id = to_clean_str(ws.cell(row=r, column=3).value)
+        contract_id = to_clean_str(ws.cell(row=r, column=4).value)
+        acc_type = to_clean_str(ws.cell(row=r, column=5).value)
+        invoice_no = to_clean_str(ws.cell(row=r, column=6).value)
+
+        if not cust_name or not contract_id or not cust_id:
+            continue
+
+        articles = to_int(ws.cell(row=r, column=7).value)
+        amount = to_float(ws.cell(row=r, column=8).value)
+        base_tariff = to_float(ws.cell(row=r, column=9).value)
+        vals = {field: to_float(ws.cell(row=r, column=col_i).value) for field, col_i in gl_col_map.items()}
+
+        if amount > 0 and base_tariff == 0:
+            gst_sum = vals["cgst"] + vals["sgst"] + vals["igst"]
+            if gst_sum > 0:
+                base_tariff = round(max(amount - gst_sum, 0.0), 2)
+            else:
+                base_tariff = round(amount / 1.18, 2)
+
+        cust_upsert_map[contract_id] = (
+            office_id, contract_id, cust_id, cust_name, category, acc_type, financial_year, month_name, now_str
+        )
+        parsed_items.append((
+            cust_name, category, cust_id, contract_id, acc_type, invoice_no,
+            articles, amount, base_tariff, vals
+        ))
+        total_articles += articles
+        total_amount += amount
+
+    wb.close()
+    row_count = len(parsed_items)
+    if row_count == 0:
+        raise HTTPException(
+            status_code=400,
+            detail="No valid billing rows found in Excel. Ensure data starts at Row 4 with Customer Name, Customer ID, and Contract ID."
+        )
+
+    with get_db_conn() as conn:
         with conn.cursor() as cur:
             cur.execute(
-                """SELECT id, filename FROM upload_batches
-                   WHERE office_id = %s AND financial_year = %s AND month_name = %s
-                     AND status = 'ACTIVE' AND filename NOT LIKE 'PDF_%%'""",
+                """SELECT b.id, b.filename
+                   FROM upload_batches b
+                   WHERE b.office_id = %s AND b.financial_year = %s AND b.month_name = %s
+                     AND b.status = 'ACTIVE' AND b.source_type = 'EXCEL'
+                     AND EXISTS (SELECT 1 FROM monthly_records m WHERE m.batch_id = b.id AND m.is_deleted = 0)""",
                 (office_id, financial_year, month_name),
             )
             existing = cur.fetchone()
@@ -1322,96 +1465,72 @@ async def upload_excel(
 
             cur.execute(
                 """INSERT INTO upload_batches
-                   (office_id, financial_year, month_name, month_order, filename, uploaded_by, uploaded_at, status)
-                   VALUES (%s, %s, %s, %s, %s, %s, %s, 'ACTIVE')
+                   (office_id, financial_year, month_name, month_order, filename, source_type,
+                    row_count, total_articles, total_amount, uploaded_by, uploaded_at, status)
+                   VALUES (%s, %s, %s, %s, %s, 'EXCEL', %s, %s, %s, %s, %s, 'ACTIVE')
                    RETURNING id""",
-                (office_id, financial_year, month_name, m_order, file.filename, user["username"], now_str),
+                (office_id, financial_year, month_name, m_order, fname, row_count, total_articles, round(total_amount, 2), user["username"], now_str),
             )
             batch_id = cur.fetchone()["id"]
 
-            row_count = 0
-            total_articles = 0
-            total_amount = 0.0
-            new_customers = 0
-
-            for r in range(4, ws.max_row + 1):
-                cust_name = to_clean_str(ws.cell(row=r, column=1).value)
-                category = to_clean_str(ws.cell(row=r, column=2).value)
-                cust_id = to_clean_str(ws.cell(row=r, column=3).value)
-                contract_id = to_clean_str(ws.cell(row=r, column=4).value)
-                acc_type = to_clean_str(ws.cell(row=r, column=5).value)
-                invoice_no = to_clean_str(ws.cell(row=r, column=6).value)
-
-                if not cust_name or not contract_id or not cust_id:
-                    continue
-
-                articles = to_int(ws.cell(row=r, column=7).value)
-                amount = to_float(ws.cell(row=r, column=8).value)
-                base_tariff = to_float(ws.cell(row=r, column=9).value)
-
-                if amount > 0 and base_tariff == 0:
-                    base_tariff = round(amount / 1.18, 2)
-
-                vals = {field: to_float(ws.cell(row=r, column=col_i).value) for field, col_i in gl_col_map.items()}
-
-                cur.execute(
-                    "SELECT contract_id FROM customers WHERE office_id = %s AND contract_id = %s",
-                    (office_id, contract_id),
-                )
-                if not cur.fetchone():
-                    new_customers += 1
-                    cur.execute(
-                        """INSERT INTO customers
-                           (office_id, contract_id, customer_id, customer_name, category, account_type, first_seen_fy, first_seen_month, created_at)
-                           VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)""",
-                        (office_id, contract_id, cust_id, cust_name, category, acc_type, financial_year, month_name, now_str),
-                    )
-                else:
-                    cur.execute(
-                        """UPDATE customers
-                           SET customer_name = %s, category = %s, account_type = %s, customer_id = %s
-                           WHERE office_id = %s AND contract_id = %s""",
-                        (cust_name, category, acc_type, cust_id, office_id, contract_id),
-                    )
-
-                cur.execute(
-                    """INSERT INTO monthly_records (
-                        office_id, batch_id, financial_year, month_name, month_order,
-                        customer_name, category, customer_id, contract_id, account_type, invoice_number,
-                        articles, amount, base_tariff, cgst, sgst, igst,
-                        disc_business_parcel, disc_sp_inland_doc, disc_sp_inland_parcel,
-                        rev_24_sp_doc, rev_24_sp_parcel, rev_24_spp_parspl, rev_48_sp_doc,
-                        rev_business_parcel, rev_fgn_air_parcel, rev_fgn_sp_doc, rev_fgn_sp_merch,
-                        rev_parcel, rev_sp_inland_doc, rev_sp_inland_parcel
-                    ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)""",
-                    (
-                        office_id, batch_id, financial_year, month_name, m_order,
-                        cust_name, category, cust_id, contract_id, acc_type, invoice_no,
-                        articles, amount, base_tariff, vals["cgst"], vals["sgst"], vals["igst"],
-                        vals["disc_business_parcel"], vals["disc_sp_inland_doc"], vals["disc_sp_inland_parcel"],
-                        vals["rev_24_sp_doc"], vals["rev_24_sp_parcel"], vals["rev_24_spp_parspl"], vals["rev_48_sp_doc"],
-                        vals["rev_business_parcel"], vals["rev_fgn_air_parcel"], vals["rev_fgn_sp_doc"], vals["rev_fgn_sp_merch"],
-                        vals["rev_parcel"], vals["rev_sp_inland_doc"], vals["rev_sp_inland_parcel"],
-                    ),
-                )
-                row_count += 1
-                total_articles += articles
-                total_amount += amount
-
+            cids = list(cust_upsert_map.keys())
             cur.execute(
-                "UPDATE upload_batches SET row_count = %s, total_articles = %s, total_amount = %s WHERE id = %s AND office_id = %s",
-                (row_count, total_articles, round(total_amount, 2), batch_id, office_id),
+                "SELECT contract_id FROM customers WHERE office_id = %s AND contract_id = ANY(%s)",
+                (office_id, cids),
             )
+            existing_cids = {r["contract_id"] for r in cur.fetchall()}
+            new_customers = sum(1 for cid in cids if cid not in existing_cids)
+
+            execute_values(
+                cur,
+                """INSERT INTO customers
+                   (office_id, contract_id, customer_id, customer_name, category, account_type, first_seen_fy, first_seen_month, created_at)
+                   VALUES %s
+                   ON CONFLICT (office_id, contract_id) DO UPDATE SET
+                       customer_name = EXCLUDED.customer_name,
+                       category = EXCLUDED.category,
+                       account_type = EXCLUDED.account_type,
+                       customer_id = EXCLUDED.customer_id""",
+                list(cust_upsert_map.values()),
+                page_size=200,
+            )
+
+            record_tuples = [
+                (
+                    office_id, batch_id, financial_year, month_name, m_order,
+                    cust_name, category, cust_id, contract_id, acc_type, invoice_no,
+                    articles, amount, base_tariff, vals["cgst"], vals["sgst"], vals["igst"],
+                    vals["disc_business_parcel"], vals["disc_sp_inland_doc"], vals["disc_sp_inland_parcel"],
+                    vals["rev_24_sp_doc"], vals["rev_24_sp_parcel"], vals["rev_24_spp_parspl"], vals["rev_48_sp_doc"],
+                    vals["rev_business_parcel"], vals["rev_fgn_air_parcel"], vals["rev_fgn_sp_doc"], vals["rev_fgn_sp_merch"],
+                    vals["rev_parcel"], vals["rev_sp_inland_doc"], vals["rev_sp_inland_parcel"],
+                )
+                for (cust_name, category, cust_id, contract_id, acc_type, invoice_no, articles, amount, base_tariff, vals) in parsed_items
+            ]
+
+            execute_values(
+                cur,
+                """INSERT INTO monthly_records (
+                    office_id, batch_id, financial_year, month_name, month_order,
+                    customer_name, category, customer_id, contract_id, account_type, invoice_number,
+                    articles, amount, base_tariff, cgst, sgst, igst,
+                    disc_business_parcel, disc_sp_inland_doc, disc_sp_inland_parcel,
+                    rev_24_sp_doc, rev_24_sp_parcel, rev_24_spp_parspl, rev_48_sp_doc,
+                    rev_business_parcel, rev_fgn_air_parcel, rev_fgn_sp_doc, rev_fgn_sp_merch,
+                    rev_parcel, rev_sp_inland_doc, rev_sp_inland_parcel
+                ) VALUES %s""",
+                record_tuples,
+                page_size=200,
+            )
+
         log_audit(
             conn,
             "EXCEL_UPLOAD",
             user,
-            f"Uploaded {month_name} ({financial_year}) - {file.filename} | Rows: {row_count}, New Contracts: {new_customers}, Articles: {total_articles}, Revenue: {round(total_amount, 2)}",
+            f"Uploaded {month_name} ({financial_year}) - {fname} | Rows: {row_count}, New Contracts: {new_customers}, Articles: {total_articles}, Revenue: {round(total_amount, 2)}",
             office_id=office_id,
         )
         conn.commit()
-    finally:
-        conn.close()
 
     return {
         "message": f"Successfully uploaded {month_name} ({financial_year})",
@@ -1424,7 +1543,7 @@ async def upload_excel(
 
 
 @app.post("/api/upload-pdfs")
-async def upload_pdf_bills(
+def upload_pdf_bills(
     files: List[UploadFile] = File(...),
     user: dict = Depends(require_office_user),
 ):
@@ -1441,8 +1560,7 @@ async def upload_pdf_bills(
     failed_count = 0
     total_saved_amount = 0.0
 
-    conn = get_db()
-    try:
+    with get_db_conn() as conn:
         batch_cache = {}
         with conn.cursor() as cur:
             for f in files:
@@ -1452,7 +1570,7 @@ async def upload_pdf_bills(
                     results.append({"filename": fname, "status": "FAILED", "message": "Not a .pdf file"})
                     continue
 
-                content = await f.read()
+                content = f.file.read()
                 try:
                     parsed = parse_bpc_bill_pdf(content)
                 except Exception as e:
@@ -1461,6 +1579,7 @@ async def upload_pdf_bills(
                     continue
                 finally:
                     del content
+                    gc.collect()
 
                 fy = parsed["financial_year"]
                 m_name = parsed["month_name"]
@@ -1490,7 +1609,7 @@ async def upload_pdf_bills(
                     cur.execute(
                         """SELECT id FROM upload_batches
                            WHERE office_id = %s AND financial_year = %s AND month_name = %s
-                             AND status = 'ACTIVE' AND filename LIKE 'PDF_%%'
+                             AND status = 'ACTIVE' AND source_type = 'PDF'
                            ORDER BY id DESC LIMIT 1""",
                         (office_id, fy, m_name),
                     )
@@ -1500,8 +1619,8 @@ async def upload_pdf_bills(
                     else:
                         cur.execute(
                             """INSERT INTO upload_batches
-                               (office_id, financial_year, month_name, month_order, filename, uploaded_by, uploaded_at, status)
-                               VALUES (%s, %s, %s, %s, %s, %s, %s, 'ACTIVE')
+                               (office_id, financial_year, month_name, month_order, filename, source_type, uploaded_by, uploaded_at, status)
+                               VALUES (%s, %s, %s, %s, %s, 'PDF', %s, %s, 'ACTIVE')
                                RETURNING id""",
                             (office_id, fy, m_name, m_order, f"PDF_BILLS_{m_name}_{fy}", user["username"], now_str),
                         )
@@ -1509,29 +1628,19 @@ async def upload_pdf_bills(
                 batch_id = batch_cache[b_key]
 
                 cur.execute(
-                    "SELECT contract_id FROM customers WHERE office_id = %s AND contract_id = %s",
-                    (office_id, parsed["contract_id"]),
+                    """INSERT INTO customers
+                       (office_id, contract_id, customer_id, customer_name, category, account_type, first_seen_fy, first_seen_month, created_at)
+                       VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
+                       ON CONFLICT (office_id, contract_id) DO UPDATE SET
+                           customer_name = EXCLUDED.customer_name,
+                           category = EXCLUDED.category,
+                           account_type = EXCLUDED.account_type,
+                           customer_id = EXCLUDED.customer_id""",
+                    (
+                        office_id, parsed["contract_id"], parsed["customer_id"], parsed["customer_name"],
+                        parsed["category"], parsed["account_type"], fy, m_name, now_str,
+                    ),
                 )
-                if not cur.fetchone():
-                    cur.execute(
-                        """INSERT INTO customers
-                           (office_id, contract_id, customer_id, customer_name, category, account_type, first_seen_fy, first_seen_month, created_at)
-                           VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)""",
-                        (
-                            office_id, parsed["contract_id"], parsed["customer_id"], parsed["customer_name"],
-                            parsed["category"], parsed["account_type"], fy, m_name, now_str,
-                        ),
-                    )
-                else:
-                    cur.execute(
-                        """UPDATE customers
-                           SET customer_name = %s, category = %s, account_type = %s, customer_id = %s
-                           WHERE office_id = %s AND contract_id = %s""",
-                        (
-                            parsed["customer_name"], parsed["category"], parsed["account_type"],
-                            parsed["customer_id"], office_id, parsed["contract_id"],
-                        ),
-                    )
 
                 cur.execute(
                     """INSERT INTO monthly_records (
@@ -1592,8 +1701,6 @@ async def upload_pdf_bills(
                 office_id=office_id,
             )
         conn.commit()
-    finally:
-        conn.close()
 
     return {
         "saved": saved_count,
@@ -1618,8 +1725,7 @@ def delete_whole_month(
     if not reason.strip():
         raise HTTPException(status_code=400, detail="Deletion reason is required")
 
-    conn = get_db()
-    try:
+    with get_db_conn() as conn:
         verify_supervisor_password(conn, user["username"], office_id, supervisor_password)
         with conn.cursor() as cur:
             cur.execute(
@@ -1675,8 +1781,6 @@ def delete_whole_month(
             office_id=office_id,
         )
         conn.commit()
-    finally:
-        conn.close()
     return {"message": f"Deleted all {cnt} entries for {month_name} ({financial_year}). You can now re-upload."}
 
 
@@ -1692,38 +1796,40 @@ def list_records(
     if include_deleted and user.get("role") != "supervisor":
         include_deleted = False
 
-    conn = get_db()
-    try:
-        where = ["office_id = %s", "financial_year = %s"]
-        params = [office_id, financial_year]
+    where = ["office_id = %s", "financial_year = %s"]
+    params = [office_id, financial_year]
 
-        if not include_deleted:
-            where.append("is_deleted = 0")
-        if month_name and month_name != "ALL":
-            where.append("month_name = %s")
-            params.append(month_name)
-        if search and search.strip():
-            where.append(
-                "(customer_name ILIKE %s OR customer_id ILIKE %s OR contract_id ILIKE %s OR COALESCE(invoice_number, '') ILIKE %s)"
-            )
-            q = f"%{search.strip()}%"
-            params.extend([q, q, q, q])
+    if not include_deleted:
+        where.append("is_deleted = 0")
+    if month_name and month_name != "ALL":
+        where.append("month_name = %s")
+        params.append(month_name)
+    if search and search.strip():
+        where.append(
+            "(customer_name ILIKE %s OR customer_id ILIKE %s OR contract_id ILIKE %s OR COALESCE(invoice_number, '') ILIKE %s)"
+        )
+        q = f"%{search.strip()}%"
+        params.extend([q, q, q, q])
 
-        sql = f"""
-        SELECT id, batch_id, financial_year, month_name, customer_name, category,
-               customer_id, contract_id, account_type, invoice_number, articles, amount,
-               is_deleted, deleted_by, deleted_at, delete_reason
-        FROM monthly_records
-        WHERE {' AND '.join(where)}
-        ORDER BY month_order DESC, id DESC
-        LIMIT 500
-        """
+    where_sql = " AND ".join(where)
+    with get_db_conn() as conn:
         with conn.cursor() as cur:
-            cur.execute(sql, params)
-            rows = cur.fetchall()
-        return [dict(r) for r in rows]
-    finally:
-        conn.close()
+            cur.execute(f"SELECT COUNT(*) AS cnt FROM monthly_records WHERE {where_sql}", params)
+            total_count = cur.fetchone()["cnt"]
+            cur.execute(
+                f"""
+                SELECT id, batch_id, financial_year, month_name, customer_name, category,
+                       customer_id, contract_id, account_type, invoice_number, articles, amount,
+                       is_deleted, deleted_by, deleted_at, delete_reason
+                FROM monthly_records
+                WHERE {where_sql}
+                ORDER BY month_order DESC, id DESC
+                LIMIT 500
+                """,
+                params,
+            )
+            rows = [dict(r) for r in cur.fetchall()]
+    return {"rows": rows, "total_count": total_count, "truncated": total_count > 500}
 
 
 @app.post("/api/records/{record_id}/delete")
@@ -1736,8 +1842,7 @@ def delete_record(
     office_id = user["office_id"]
     if not reason.strip():
         raise HTTPException(status_code=400, detail="Deletion reason is required")
-    conn = get_db()
-    try:
+    with get_db_conn() as conn:
         verify_supervisor_password(conn, user["username"], office_id, supervisor_password)
         with conn.cursor() as cur:
             cur.execute(
@@ -1783,6 +1888,17 @@ def delete_record(
                    WHERE id = %s AND office_id = %s""",
                 (rec["articles"], rec["amount"], rec["batch_id"], office_id),
             )
+            cur.execute(
+                "SELECT COUNT(*) AS rem FROM monthly_records WHERE batch_id = %s AND office_id = %s AND is_deleted = 0",
+                (rec["batch_id"], office_id),
+            )
+            if cur.fetchone()["rem"] == 0:
+                cur.execute(
+                    """UPDATE upload_batches
+                       SET status = 'DELETED', deleted_by = %s, deleted_at = %s, delete_reason = %s
+                       WHERE id = %s AND office_id = %s AND status = 'ACTIVE'""",
+                    (user["username"], now_str, f"All entries deleted ({reason.strip()})", rec["batch_id"], office_id),
+                )
         inv_txt = rec["invoice_number"] or "N/A"
         log_audit(
             conn,
@@ -1792,30 +1908,39 @@ def delete_record(
             office_id=office_id,
         )
         conn.commit()
-    finally:
-        conn.close()
     return {"message": f"Billing Entry ({rec['customer_name']}) deleted successfully."}
 
 
-# ---------------- CUSTOMERS & BNPL PAYMENTS (SUPPORTS PART PAYMENTS UP TO BILL BALANCE) ----------------
+# ---------------- CUSTOMERS & BNPL PAYMENTS ----------------
 
 @app.get("/api/customers")
 def list_customers(account_type: Optional[str] = None, user: dict = Depends(require_office_user)):
     office_id = user["office_id"]
-    conn = get_db()
-    try:
-        sql = "SELECT * FROM customers WHERE office_id = %s"
-        params = [office_id]
+    with get_db_conn() as conn:
         if account_type:
-            sql += " AND account_type = %s"
-            params.append(account_type)
-        sql += " ORDER BY customer_name ASC, category ASC"
+            sql = """
+            SELECT c.* FROM customers c
+            WHERE c.office_id = %s
+              AND (
+                  c.account_type = %s
+                  OR EXISTS (
+                      SELECT 1 FROM monthly_records m
+                      WHERE m.office_id = c.office_id
+                        AND m.contract_id = c.contract_id
+                        AND m.account_type = %s
+                        AND m.is_deleted = 0
+                  )
+              )
+            ORDER BY c.customer_name ASC, c.category ASC
+            """
+            params = [office_id, account_type, account_type]
+        else:
+            sql = "SELECT * FROM customers WHERE office_id = %s ORDER BY customer_name ASC, category ASC"
+            params = [office_id]
+
         with conn.cursor() as cur:
             cur.execute(sql, params)
-            rows = cur.fetchall()
-        return [dict(r) for r in rows]
-    finally:
-        conn.close()
+            return [dict(r) for r in cur.fetchall()]
 
 
 def fetch_unpaid_bnpl_bills(conn, office_id: str, financial_year: str, contract_id: Optional[str] = None):
@@ -1870,11 +1995,8 @@ def get_unpaid_bnpl_bills(
     contract_id: Optional[str] = None,
     user: dict = Depends(require_office_user),
 ):
-    conn = get_db()
-    try:
+    with get_db_conn() as conn:
         return fetch_unpaid_bnpl_bills(conn, user["office_id"], financial_year, contract_id)
-    finally:
-        conn.close()
 
 
 @app.get("/api/payments")
@@ -1884,28 +2006,24 @@ def list_payments(
     user: dict = Depends(require_office_user),
 ):
     office_id = user["office_id"]
-    conn = get_db()
-    try:
-        sql = """
-        SELECT p.*, m.month_name AS bill_month, m.amount AS billed_amount
-        FROM bnpl_payments p
-        LEFT JOIN monthly_records m ON p.record_id = m.id AND m.office_id = p.office_id
-        WHERE p.office_id = %s AND p.is_deleted = 0
-        """
-        params = [office_id]
-        if financial_year:
-            sql += " AND p.financial_year = %s"
-            params.append(financial_year)
-        if contract_id:
-            sql += " AND p.contract_id = %s"
-            params.append(contract_id)
-        sql += " ORDER BY p.payment_date DESC, p.id DESC"
+    sql = """
+    SELECT p.*, m.month_name AS bill_month, m.amount AS billed_amount
+    FROM bnpl_payments p
+    LEFT JOIN monthly_records m ON p.record_id = m.id AND m.office_id = p.office_id
+    WHERE p.office_id = %s AND p.is_deleted = 0
+    """
+    params = [office_id]
+    if financial_year:
+        sql += " AND p.financial_year = %s"
+        params.append(financial_year)
+    if contract_id:
+        sql += " AND p.contract_id = %s"
+        params.append(contract_id)
+    sql += " ORDER BY p.payment_date DESC, p.id DESC"
+    with get_db_conn() as conn:
         with conn.cursor() as cur:
             cur.execute(sql, params)
-            rows = cur.fetchall()
-        return [dict(r) for r in rows]
-    finally:
-        conn.close()
+            return [dict(r) for r in cur.fetchall()]
 
 
 @app.get("/api/payments/template")
@@ -1917,17 +2035,25 @@ def download_payments_template(
     office_name = user.get("office_name", office_id)
     fy = financial_year or current_fy_str()
 
-    conn = get_db()
-    try:
+    with get_db_conn() as conn:
         unpaid_bills = fetch_unpaid_bnpl_bills(conn, office_id, fy)
         with conn.cursor() as cur:
             cur.execute(
-                "SELECT contract_id, customer_id, customer_name, category FROM customers WHERE office_id = %s AND account_type = 'BNPL' ORDER BY customer_name ASC",
+                """SELECT DISTINCT c.contract_id, c.customer_id, c.customer_name, c.category
+                   FROM customers c
+                   WHERE c.office_id = %s
+                     AND (
+                         c.account_type = 'BNPL'
+                         OR EXISTS (
+                             SELECT 1 FROM monthly_records m
+                             WHERE m.office_id = c.office_id AND m.contract_id = c.contract_id
+                               AND m.account_type = 'BNPL' AND m.is_deleted = 0
+                         )
+                     )
+                   ORDER BY c.customer_name ASC""",
                 (office_id,),
             )
             bnpl_custs = cur.fetchall()
-    finally:
-        conn.close()
 
     wb = Workbook()
 
@@ -2021,20 +2147,23 @@ def download_payments_template(
 
 
 @app.post("/api/payments/upload")
-async def upload_payments_excel(
+def upload_payments_excel(
     financial_year: str = Form(...),
     file: UploadFile = File(...),
     user: dict = Depends(require_office_user),
 ):
     office_id = user["office_id"]
-    if not file.filename.lower().endswith((".xlsx", ".xlsm")):
+    fname = file.filename or "payments.xlsx"
+    if not fname.lower().endswith((".xlsx", ".xlsm")):
         raise HTTPException(status_code=400, detail="Please upload an .xlsx or .xlsm Excel file")
 
-    content = await file.read()
+    content = file.file.read()
     try:
         wb = load_workbook(io.BytesIO(content), data_only=True)
     except Exception as e:
         raise HTTPException(status_code=400, detail=f"Could not read Excel file: {e}")
+    finally:
+        del content
 
     ws = wb["BNPL Payments"] if "BNPL Payments" in wb.sheetnames else wb.active
 
@@ -2068,8 +2197,7 @@ async def upload_payments_excel(
     for k, idx in defaults.items():
         col_map.setdefault(k, idx)
 
-    conn = get_db()
-    try:
+    with get_db_conn() as conn:
         with conn.cursor() as cur:
             cur.execute("SELECT contract_id, customer_id, customer_name FROM customers WHERE office_id = %s", (office_id,))
             cust_map = {row["contract_id"]: row for row in cur.fetchall()}
@@ -2187,6 +2315,8 @@ async def upload_payments_excel(
                     now_str,
                 ))
 
+        wb.close()
+
         if errors:
             preview = "\n".join(errors[:15])
             if len(errors) > 15:
@@ -2198,24 +2328,24 @@ async def upload_payments_excel(
 
         total_amount = round(sum(row[8] for row in valid_rows), 2)
         with conn.cursor() as cur:
-            cur.executemany(
+            execute_values(
+                cur,
                 """INSERT INTO bnpl_payments
                    (office_id, financial_year, customer_id, contract_id, customer_name, record_id, invoice_number,
                     payment_date, amount, payment_mode, reference_no, remarks, entered_by, created_at)
-                   VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)""",
+                   VALUES %s""",
                 valid_rows,
+                page_size=200,
             )
 
         log_audit(
             conn,
             "BNPL_PAYMENT_BULK_UPLOAD",
             user,
-            f"Uploaded {len(valid_rows)} BNPL payments via Excel ({file.filename}) | FY {financial_year} | Total Rs. {total_amount}",
+            f"Uploaded {len(valid_rows)} BNPL payments via Excel ({fname}) | FY {financial_year} | Total Rs. {total_amount}",
             office_id=office_id,
         )
         conn.commit()
-    finally:
-        conn.close()
 
     return {
         "message": f"Successfully uploaded {len(valid_rows)} BNPL payments (Total: Rs. {total_amount})",
@@ -2241,8 +2371,7 @@ def add_payment(
     if amount <= 0:
         raise HTTPException(status_code=400, detail="Payment amount must be greater than 0")
 
-    conn = get_db()
-    try:
+    with get_db_conn() as conn:
         with conn.cursor() as cur:
             cur.execute(
                 "SELECT * FROM customers WHERE office_id = %s AND contract_id = %s",
@@ -2321,8 +2450,6 @@ def add_payment(
             office_id=office_id,
         )
         conn.commit()
-    finally:
-        conn.close()
     return {"message": f"Payment Rs. {amount} saved for Invoice {inv_no or rec['month_name']} ({status_txt})."}
 
 
@@ -2333,8 +2460,7 @@ def delete_payment(
     user: dict = Depends(require_supervisor),
 ):
     office_id = user["office_id"]
-    conn = get_db()
-    try:
+    with get_db_conn() as conn:
         verify_supervisor_password(conn, user["username"], office_id, supervisor_password)
         with conn.cursor() as cur:
             cur.execute(
@@ -2344,9 +2470,12 @@ def delete_payment(
             pay = cur.fetchone()
             if not pay:
                 raise HTTPException(status_code=404, detail="Payment record not found for your office")
+            now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
             cur.execute(
-                "DELETE FROM bnpl_payments WHERE id = %s AND office_id = %s",
-                (payment_id, office_id),
+                """UPDATE bnpl_payments
+                   SET is_deleted = 1, deleted_by = %s, deleted_at = %s, delete_reason = 'Deleted by supervisor'
+                   WHERE id = %s AND office_id = %s AND is_deleted = 0""",
+                (user["username"], now_str, payment_id, office_id),
             )
         log_audit(
             conn,
@@ -2356,8 +2485,6 @@ def delete_payment(
             office_id=office_id,
         )
         conn.commit()
-    finally:
-        conn.close()
     return {"message": "Payment entry deleted. Bill balance has been restored."}
 
 
@@ -2457,11 +2584,8 @@ def get_bnpl_invoice_report(
     search: Optional[str] = None,
     user: dict = Depends(require_office_user),
 ):
-    conn = get_db()
-    try:
+    with get_db_conn() as conn:
         rows = compute_bnpl_invoice_report(conn, user["office_id"], financial_year, month_name, status, search)
-    finally:
-        conn.close()
 
     paid_count = sum(1 for r in rows if r["payment_status"] == "PAID")
     partial_count = sum(1 for r in rows if r["payment_status"] == "PARTIAL")
@@ -2486,11 +2610,8 @@ def export_bnpl_invoice_report(
     search: Optional[str] = None,
     user: dict = Depends(require_office_user),
 ):
-    conn = get_db()
-    try:
+    with get_db_conn() as conn:
         rows = compute_bnpl_invoice_report(conn, user["office_id"], financial_year, month_name, status, search)
-    finally:
-        conn.close()
 
     wb = Workbook()
     ws = wb.active
@@ -2559,41 +2680,60 @@ def compute_dues_data(
         pay_date_filter = " AND payment_date <= %s"
         pay_params.append(up_to_payment_date)
 
-    type_filter = ""
-    type_params = []
+    bill_type_filter = ""
+    bill_params = [office_id, financial_year, max_order]
     if account_type and account_type != "ALL":
-        type_filter = " AND c.account_type = %s"
-        type_params.append(account_type)
+        bill_type_filter = " AND account_type = %s"
+        bill_params.append(account_type)
+
+    if account_type == "ALL":
+        outer_filter = ""
+        outer_params = []
+        paid_expr_cust = "COALESCE(MAX(p.total_paid), 0)"
+        paid_expr_cont = "COALESCE(p.total_paid, 0)"
+    elif account_type == "BNPL":
+        outer_filter = " AND (c.account_type = %s OR COALESCE(b.total_billed, 0) > 0 OR COALESCE(p.total_paid, 0) > 0)"
+        outer_params = [account_type]
+        paid_expr_cust = "COALESCE(MAX(p.total_paid), 0)"
+        paid_expr_cont = "COALESCE(p.total_paid, 0)"
+    else:
+        outer_filter = " AND (c.account_type = %s OR COALESCE(b.total_billed, 0) > 0)"
+        outer_params = [account_type]
+        paid_expr_cust = "0::DOUBLE PRECISION"
+        paid_expr_cont = "0::DOUBLE PRECISION"
 
     if group_by == "customer":
+        outer_filter_cust = outer_filter.replace("COALESCE(b.total_billed, 0)", "COALESCE(b_agg.total_billed, 0)").replace("COALESCE(p.total_paid, 0)", "COALESCE(p_agg.total_paid, 0)")
         sql = f"""
         SELECT
             c.customer_id,
             MAX(c.customer_name) AS customer_name,
             STRING_AGG(DISTINCT c.contract_id, ',') AS contract_id,
             STRING_AGG(DISTINCT c.category, ',') AS category,
-            STRING_AGG(DISTINCT c.account_type, ',') AS account_type,
-            COALESCE(MAX(b.total_articles), 0) AS total_articles,
-            COALESCE(MAX(b.total_billed), 0) AS total_billed,
-            COALESCE(MAX(p.total_paid), 0) AS total_paid,
-            ROUND((COALESCE(MAX(b.total_billed), 0) - COALESCE(MAX(p.total_paid), 0))::NUMERIC, 2)::DOUBLE PRECISION AS dues
+            CASE WHEN %s <> 'ALL' THEN %s ELSE STRING_AGG(DISTINCT c.account_type, ',') END AS account_type,
+            COALESCE(MAX(b_agg.total_articles), 0) AS total_articles,
+            COALESCE(MAX(b_agg.total_billed), 0) AS total_billed,
+            {paid_expr_cust.replace('p.total_paid', 'p_agg.total_paid')} AS total_paid,
+            ROUND((COALESCE(MAX(b_agg.total_billed), 0) - {paid_expr_cust.replace('p.total_paid', 'p_agg.total_paid')})::NUMERIC, 2)::DOUBLE PRECISION AS dues
         FROM customers c
         LEFT JOIN (
             SELECT customer_id, SUM(articles) AS total_articles, SUM(amount) AS total_billed
             FROM monthly_records
-            WHERE office_id = %s AND is_deleted = 0 AND financial_year = %s AND month_order <= %s
+            WHERE office_id = %s AND is_deleted = 0 AND financial_year = %s AND month_order <= %s {bill_type_filter}
             GROUP BY customer_id
-        ) b ON c.customer_id = b.customer_id
+        ) b_agg ON c.customer_id = b_agg.customer_id
         LEFT JOIN (
             SELECT customer_id, SUM(amount) AS total_paid
             FROM bnpl_payments
             WHERE office_id = %s AND is_deleted = 0 AND financial_year = %s {pay_date_filter}
             GROUP BY customer_id
-        ) p ON c.customer_id = p.customer_id
-        WHERE c.office_id = %s {type_filter}
+        ) p_agg ON c.customer_id = p_agg.customer_id
+        WHERE c.office_id = %s
         GROUP BY c.customer_id
+        HAVING 1=1 {outer_filter_cust.replace('c.account_type = %s', 'BOOL_OR(c.account_type = %s)').replace('COALESCE(b_agg.total_billed, 0)', 'COALESCE(MAX(b_agg.total_billed), 0)').replace('COALESCE(p_agg.total_paid, 0)', 'COALESCE(MAX(p_agg.total_paid), 0)')}
         ORDER BY dues DESC, customer_name ASC
         """
+        params = [account_type, account_type] + bill_params + pay_params + [office_id] + outer_params
     else:
         sql = f"""
         SELECT
@@ -2601,16 +2741,16 @@ def compute_dues_data(
             c.customer_name,
             c.contract_id,
             c.category,
-            c.account_type,
+            CASE WHEN %s <> 'ALL' THEN %s ELSE c.account_type END AS account_type,
             COALESCE(b.total_articles, 0) AS total_articles,
             COALESCE(b.total_billed, 0) AS total_billed,
-            COALESCE(p.total_paid, 0) AS total_paid,
-            ROUND((COALESCE(b.total_billed, 0) - COALESCE(p.total_paid, 0))::NUMERIC, 2)::DOUBLE PRECISION AS dues
+            {paid_expr_cont} AS total_paid,
+            ROUND((COALESCE(b.total_billed, 0) - {paid_expr_cont})::NUMERIC, 2)::DOUBLE PRECISION AS dues
         FROM customers c
         LEFT JOIN (
             SELECT contract_id, SUM(articles) AS total_articles, SUM(amount) AS total_billed
             FROM monthly_records
-            WHERE office_id = %s AND is_deleted = 0 AND financial_year = %s AND month_order <= %s
+            WHERE office_id = %s AND is_deleted = 0 AND financial_year = %s AND month_order <= %s {bill_type_filter}
             GROUP BY contract_id
         ) b ON c.contract_id = b.contract_id
         LEFT JOIN (
@@ -2619,11 +2759,11 @@ def compute_dues_data(
             WHERE office_id = %s AND is_deleted = 0 AND financial_year = %s {pay_date_filter}
             GROUP BY contract_id
         ) p ON c.contract_id = p.contract_id
-        WHERE c.office_id = %s {type_filter}
+        WHERE c.office_id = %s {outer_filter}
         ORDER BY dues DESC, c.customer_name ASC
         """
+        params = [account_type, account_type] + bill_params + pay_params + [office_id] + outer_params
 
-    params = [office_id, financial_year, max_order] + pay_params + [office_id] + type_params
     with conn.cursor() as cur:
         cur.execute(sql, params)
         rows = [dict(r) for r in cur.fetchall()]
@@ -2642,13 +2782,10 @@ def get_dues_report(
     only_dues: bool = False,
     user: dict = Depends(require_office_user),
 ):
-    conn = get_db()
-    try:
+    with get_db_conn() as conn:
         rows = compute_dues_data(
             conn, user["office_id"], financial_year, up_to_month, up_to_payment_date, account_type, group_by, only_dues
         )
-    finally:
-        conn.close()
     summary = {
         "total_billed": round(sum(r["total_billed"] for r in rows), 2),
         "total_paid": round(sum(r["total_paid"] for r in rows), 2),
@@ -2668,13 +2805,10 @@ def export_dues_report(
     only_dues: bool = False,
     user: dict = Depends(require_office_user),
 ):
-    conn = get_db()
-    try:
+    with get_db_conn() as conn:
         rows = compute_dues_data(
             conn, user["office_id"], financial_year, up_to_month, up_to_payment_date, account_type, group_by, only_dues
         )
-    finally:
-        conn.close()
 
     wb = Workbook()
     ws = wb.active
@@ -2751,6 +2885,8 @@ def compute_custom_report(
                 f"FROM monthly_records WHERE {where_sql} "
                 f"GROUP BY month_order"
             )
+        if not select_parts:
+            return []
         sql = " UNION ALL ".join(select_parts)
         with conn.cursor() as cur:
             cur.execute(sql, params * len(select_parts))
@@ -2846,13 +2982,10 @@ def get_custom_report(
     only_billed: bool = False,
     user: dict = Depends(require_office_user),
 ):
-    conn = get_db()
-    try:
+    with get_db_conn() as conn:
         rows = compute_custom_report(
             conn, user["office_id"], financial_year, months, category, account_type, customer_query, mail_type, group_by, only_billed
         )
-    finally:
-        conn.close()
     return {
         "group_by": group_by,
         "columns": [{"key": k, "label": v, "numeric": k in NUMERIC_CUSTOM_COLS} for k, v in CUSTOM_COLUMNS],
@@ -2873,13 +3006,10 @@ def export_custom_report(
     columns: Optional[str] = None,
     user: dict = Depends(require_office_user),
 ):
-    conn = get_db()
-    try:
+    with get_db_conn() as conn:
         rows = compute_custom_report(
             conn, user["office_id"], financial_year, months, category, account_type, customer_query, mail_type, group_by, only_billed
         )
-    finally:
-        conn.close()
 
     wb = Workbook()
     ws = wb.active
@@ -2946,8 +3076,7 @@ def export_custom_report(
 @app.get("/api/dashboard")
 def get_dashboard(financial_year: str, user: dict = Depends(require_office_user)):
     office_id = user["office_id"]
-    conn = get_db()
-    try:
+    with get_db_conn() as conn:
         with conn.cursor() as cur:
             cur.execute(
                 """SELECT
@@ -2979,8 +3108,6 @@ def get_dashboard(financial_year: str, user: dict = Depends(require_office_user)
                 (office_id, financial_year),
             )
             monthly = cur.fetchall()
-    finally:
-        conn.close()
 
     return {
         "active_contracts": totals["active_contracts"],
